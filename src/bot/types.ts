@@ -279,6 +279,7 @@ export interface GuildConfig {
   liveVoiceChannelId: string | null;
   liveMessagesChannelId: string | null;
   counterChannelIds: string[];
+  memberCountVoiceChannelId: string | null;
   ecoSettings: {
     voiceGainPerMin: number;
     logsChannelId: string | null;

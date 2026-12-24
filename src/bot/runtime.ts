@@ -18,7 +18,10 @@ import {
 } from './commandHandlers.ts';
 import {UNIFIED_COMMANDS} from './commandsRegistry.ts';
 import {resolveEmbedColor} from './panels.ts';
-import {attachSecurityAndAutomationListeners} from './securityEngine.ts';
+import {
+  attachSecurityAndAutomationListeners,
+  syncMemberCountVoiceChannel,
+} from './securityEngine.ts';
 import {botStorage} from './storage.ts';
 import type {
   BotConnectionState,
@@ -474,6 +477,11 @@ class BotRuntimeManager {
         }
       }
       if (sanctionsUpdated) botStorage.saveSoon();
+
+      // Update member count voice channel every 60s
+      if (shouldRefreshLive && cfg.memberCountVoiceChannelId) {
+        await syncMemberCountVoiceChannel(guild, cfg);
+      }
 
       // Update Live Leaderboards every 60s
       if (shouldRefreshLive && (cfg.liveVoiceChannelId || cfg.liveMessagesChannelId)) {

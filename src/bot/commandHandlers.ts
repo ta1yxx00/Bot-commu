@@ -56,6 +56,7 @@ import {
   createGuildSnapshot,
   getSnipedMessage,
   sendGuildLog,
+  syncMemberCountVoiceChannel,
 } from './securityEngine.ts';
 import {botStorage} from './storage.ts';
 import type {
@@ -5305,7 +5306,7 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
           new ActionRowBuilder<TextInputBuilder>().addComponents(
             new TextInputBuilder()
               .setCustomId('prefix')
-              .setLabel('Préfixe (ex. .)')
+              .setLabel('Préfixe principal (ex. -)')
               .setValue(cfg.prefix)
               .setStyle(TextInputStyle.Short)
               .setRequired(true)
@@ -5317,6 +5318,32 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
               .setValue(cfg.themeColor)
               .setStyle(TextInputStyle.Short)
               .setRequired(true)
+          )
+        );
+        await interaction.showModal(modal);
+        return;
+      } else if (action === 'modal_join_counter') {
+        const modal = new ModalBuilder()
+          .setCustomId('cfg:submit_join_counter')
+          .setTitle('Compteur vocal & Rôle d’arrivée');
+        modal.addComponents(
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId('member_voice_id')
+              .setLabel('ID du salon vocal Membres (vide = OFF)')
+              .setPlaceholder('Ex. 123456789012345678')
+              .setValue(cfg.memberCountVoiceChannelId || '')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(false)
+          ),
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId('autorole_id')
+              .setLabel('ID du rôle auto à l’arrivée (vide = aucun)')
+              .setPlaceholder('Ex. 123456789012345678')
+              .setValue(cfg.autoroleId || '')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(false)
           )
         );
         await interaction.showModal(modal);
@@ -5359,6 +5386,73 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
       if (/^#[0-9a-fA-F]{6}$/.test(c)) cfg.themeColor = c.toUpperCase();
       botStorage.saveSoon();
       await interaction.reply({...buildConfigPanel(guild, 'general'), ephemeral: true});
+      return;
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId === 'cfg:submit_join_counter') {
+      const rawVoiceId = interaction.fields
+        .getTextInputValue('member_voice_id')
+        .trim()
+        .replace(/[<#>]/g, '');
+      const rawRoleId = interaction.fields
+        .getTextInputValue('autorole_id')
+        .trim()
+        .replace(/[<@&>]/g, '');
+
+      const notices: string[] = [];
+
+      if (!rawVoiceId) {
+        cfg.memberCountVoiceChannelId = null;
+        notices.push('• **Salon vocal Membres :** désactivé.');
+      } else if (!/^\d{17,20}$/.test(rawVoiceId)) {
+        notices.push(`• **Salon vocal Membres :** ID invalide (\`${rawVoiceId}\`).`);
+      } else {
+        const ch = await guild.channels.fetch(rawVoiceId).catch(() => null);
+        if (!ch) {
+          notices.push(`• **Salon vocal Membres :** salon introuvable (\`${rawVoiceId}\`).`);
+        } else if (
+          ch.type !== ChannelType.GuildVoice &&
+          ch.type !== ChannelType.GuildStageVoice
+        ) {
+          notices.push(`• **Salon vocal Membres :** <#${ch.id}> n’est pas un salon vocal.`);
+        } else {
+          cfg.memberCountVoiceChannelId = ch.id;
+          const syncRes = await syncMemberCountVoiceChannel(guild, cfg);
+          if (syncRes.ok) {
+            notices.push(
+              `• **Salon vocal Membres :** <#${ch.id}> configuré et renommé en \`${syncRes.channelName}\` *(actualisé toutes les minutes)*.`
+            );
+          } else {
+            notices.push(
+              `• **Salon vocal Membres :** <#${ch.id}> enregistré, mais ${syncRes.reason}`
+            );
+          }
+        }
+      }
+
+      if (!rawRoleId) {
+        cfg.autoroleId = null;
+        notices.push('• **Rôle auto à l’arrivée :** désactivé.');
+      } else if (!/^\d{17,20}$/.test(rawRoleId)) {
+        notices.push(`• **Rôle auto à l’arrivée :** ID invalide (\`${rawRoleId}\`).`);
+      } else {
+        const role = await guild.roles.fetch(rawRoleId).catch(() => null);
+        if (!role) {
+          notices.push(`• **Rôle auto à l’arrivée :** rôle introuvable (\`${rawRoleId}\`).`);
+        } else {
+          cfg.autoroleId = role.id;
+          notices.push(
+            `• **Rôle auto à l’arrivée :** <@&${role.id}> sera ajouté à chaque nouveau membre.`
+          );
+        }
+      }
+
+      botStorage.saveSoon();
+      await interaction.reply({
+        content: notices.join('\n'),
+        ...buildConfigPanel(guild, 'general'),
+        ephemeral: true,
+      });
       return;
     }
 

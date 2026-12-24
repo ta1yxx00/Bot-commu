@@ -19,7 +19,7 @@ import type {
 } from 'discord.js';
 import {resolveEmbedColor} from './panels.ts';
 import {botStorage} from './storage.ts';
-import type {ServerSnapshot} from './types.ts';
+import type {GuildConfig, ServerSnapshot} from './types.ts';
 
 export interface SnipedMessage {
   content: string;
@@ -710,4 +710,40 @@ export function attachSecurityAndAutomationListeners(
       }
     }
   );
+}
+
+export async function syncMemberCountVoiceChannel(
+  guild: Guild,
+  cfg: GuildConfig
+): Promise<{ok: boolean; channelName?: string; reason?: string}> {
+  if (!cfg.memberCountVoiceChannelId) {
+    return {ok: false, reason: 'Aucun salon vocal configuré.'};
+  }
+  try {
+    const ch = await guild.channels
+      .fetch(cfg.memberCountVoiceChannelId)
+      .catch(() => null);
+    if (!ch) {
+      return {ok: false, reason: 'Salon vocal introuvable.'};
+    }
+    if (
+      ch.type !== ChannelType.GuildVoice &&
+      ch.type !== ChannelType.GuildStageVoice
+    ) {
+      return {ok: false, reason: 'Cet ID ne correspond pas à un salon vocal.'};
+    }
+    const targetName = `👤 • Membres : ${guild.memberCount}`;
+    if (ch.name !== targetName) {
+      await ch.setName(
+        targetName,
+        'Actualisation automatique du compteur de membres (1 min)'
+      );
+    }
+    return {ok: true, channelName: targetName};
+  } catch {
+    return {
+      ok: false,
+      reason: 'Impossible de renommer le salon (permissions ou limite Discord).',
+    };
+  }
 }

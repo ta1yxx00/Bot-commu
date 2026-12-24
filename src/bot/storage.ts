@@ -171,6 +171,7 @@ export function createDefaultGuildConfig(): GuildConfig {
     liveVoiceChannelId: null,
     liveMessagesChannelId: null,
     counterChannelIds: [],
+    memberCountVoiceChannelId: null,
     ecoSettings: {
       voiceGainPerMin: 15,
       logsChannelId: null,

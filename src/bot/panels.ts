@@ -557,6 +557,20 @@ export function buildConfigPanel(
         name: `Alias dans ${cfg.prefix}help`,
         value: cfg.helpAliasEnabled ? '✅ Affichés' : '❌ Masqués',
         inline: true,
+      },
+      {
+        name: 'Salon vocal Membres (1 min)',
+        value: cfg.memberCountVoiceChannelId
+          ? `<#${cfg.memberCountVoiceChannelId}> (\`${cfg.memberCountVoiceChannelId}\`)`
+          : 'Non défini',
+        inline: true,
+      },
+      {
+        name: 'Rôle auto à l’arrivée',
+        value: cfg.autoroleId
+          ? `<@&${cfg.autoroleId}> (\`${cfg.autoroleId}\`)`
+          : 'Aucun',
+        inline: true,
       }
     );
 
@@ -576,8 +590,13 @@ export function buildConfigPanel(
     const rowActions = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
         .setCustomId('cfg:modal_general')
-        .setLabel('Modifier préfixe / couleur')
+        .setLabel('Préfixe / couleur')
         .setEmoji('✏️')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('cfg:modal_join_counter')
+        .setLabel('Compteur vocal & Rôle (ID)')
+        .setEmoji('👤')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId('cfg:toggle_public')
@@ -700,6 +719,20 @@ export function buildConfigPanel(
           ? `<#${cfg.boostChannelId}> (${cfg.boostEnabled ? 'ON' : 'OFF'})`
           : 'Non défini',
         inline: true,
+      },
+      {
+        name: 'Salon vocal Membres (1 min)',
+        value: cfg.memberCountVoiceChannelId
+          ? `<#${cfg.memberCountVoiceChannelId}> (\`${cfg.memberCountVoiceChannelId}\`)`
+          : 'Non défini',
+        inline: true,
+      },
+      {
+        name: 'Rôle auto à l’arrivée',
+        value: cfg.autoroleId
+          ? `<@&${cfg.autoroleId}> (\`${cfg.autoroleId}\`)`
+          : 'Aucun',
+        inline: true,
       }
     );
 
@@ -720,6 +753,11 @@ export function buildConfigPanel(
 
     const rowLogActions = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
+        .setCustomId('cfg:modal_join_counter')
+        .setLabel('Compteur vocal & Rôle (ID)')
+        .setEmoji('👤')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
         .setCustomId('cfg:toggle_welcome')
         .setLabel(cfg.welcomeEnabled ? 'Bienvenue : ON' : 'Bienvenue : OFF')
         .setStyle(cfg.welcomeEnabled ? ButtonStyle.Success : ButtonStyle.Secondary),
@@ -729,7 +767,7 @@ export function buildConfigPanel(
         .setStyle(cfg.boostEnabled ? ButtonStyle.Success : ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId('cfg:create_all_logs')
-        .setLabel('Créer tous les salons Logs')
+        .setLabel('Créer salons Logs')
         .setEmoji('🗂️')
         .setStyle(ButtonStyle.Primary)
     );
@@ -821,8 +859,17 @@ export function buildConfigPanel(
         inline: true,
       },
       {
-        name: 'Rôle automatique',
-        value: cfg.autoroleId ? `<@&${cfg.autoroleId}>` : 'Aucun',
+        name: 'Rôle auto à l’arrivée',
+        value: cfg.autoroleId
+          ? `<@&${cfg.autoroleId}> (\`${cfg.autoroleId}\`)`
+          : 'Aucun',
+        inline: true,
+      },
+      {
+        name: 'Salon vocal Membres (1 min)',
+        value: cfg.memberCountVoiceChannelId
+          ? `<#${cfg.memberCountVoiceChannelId}> (\`${cfg.memberCountVoiceChannelId}\`)`
+          : 'Non défini',
         inline: true,
       },
       {
@@ -846,6 +893,11 @@ export function buildConfigPanel(
     );
 
     const rowEcoActions = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId('cfg:modal_join_counter')
+        .setLabel('Compteur vocal & Rôle (ID)')
+        .setEmoji('👤')
+        .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId('cfg:toggle_timeout')
         .setLabel(
