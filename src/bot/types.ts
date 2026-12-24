@@ -283,6 +283,8 @@ export interface GuildConfig {
   liveMessagesChannelId: string | null;
   counterChannelIds: string[];
   memberCountVoiceChannelId: string | null;
+  casinoAccessRoleId: string | null;
+  casinoAccessChannelId: string | null;
   ecoSettings: {
     voiceGainPerMin: number;
     logsChannelId: string | null;

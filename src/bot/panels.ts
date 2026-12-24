@@ -459,6 +459,7 @@ export type ConfigSection =
   | 'security'
   | 'logs_welcome'
   | 'tickets'
+  | 'casino_access'
   | 'eco_tickets';
 
 export const TICKET_CATEGORY_ORDER: TicketCategoryKey[] = [
@@ -515,6 +516,13 @@ export function buildConfigPanel(
         description: 'Catégories Discord, rôles staff mentionnés et panneau tickets',
         emoji: '🎫',
         default: section === 'tickets',
+      },
+      {
+        label: 'Accès Casino (React-Rôle)',
+        value: 'casino_access',
+        description: 'Rôle, salon #acces-casinos et panel bouton casino',
+        emoji: '🎰',
+        default: section === 'casino_access',
       },
       {
         label: 'Économie, Mute & Voicemaster',
@@ -848,7 +856,7 @@ export function buildConfigPanel(
     );
 
     components.push(rowCatPick, rowRolePick, rowTicketBtns);
-  } else {
+  } else if (section === 'eco_tickets') {
     embed.setDescription(
       'Réglez les paramètres d’économie, de modération par rôle et des salons automatiques.'
     );
@@ -912,9 +920,111 @@ export function buildConfigPanel(
     );
 
     components.push(rowAutorole, rowEcoActions);
+  } else if (section === 'casino_access') {
+    embed.setColor(0xd97706);
+    embed.setDescription(
+      [
+        'Configurez le **rôle d’accès Casino** et postez le panel **React-Rôle** directement dans `#🎰・acces-casinos`.',
+        '',
+        'Les membres pourront cliquer sur le bouton pour obtenir ou retirer le rôle casino en un instant.',
+      ].join('\n')
+    );
+    embed.addFields(
+      {
+        name: 'Rôle Accès Casino',
+        value: cfg.casinoAccessRoleId
+          ? `<@&${cfg.casinoAccessRoleId}> (\`${cfg.casinoAccessRoleId}\`)`
+          : '*Non défini*',
+        inline: true,
+      },
+      {
+        name: 'Salon cible',
+        value: cfg.casinoAccessChannelId
+          ? `<#${cfg.casinoAccessChannelId}> (\`${cfg.casinoAccessChannelId}\`)`
+          : '*Auto (`#acces-casinos` ou salon actuel)*',
+        inline: true,
+      }
+    );
+
+    const rowCasinoRole = new ActionRowBuilder<RoleSelectMenuBuilder>().addComponents(
+      new RoleSelectMenuBuilder()
+        .setCustomId('cfg:set_casino_role')
+        .setPlaceholder('Choisir le rôle à donner pour l’accès Casino...')
+    );
+
+    const rowCasinoChannel =
+      new ActionRowBuilder<ChannelSelectMenuBuilder>().addComponents(
+        new ChannelSelectMenuBuilder()
+          .setCustomId('cfg:set_casino_channel')
+          .setPlaceholder('Choisir le salon (ex. #🎰・acces-casinos)...')
+          .setChannelTypes(ChannelType.GuildText)
+      );
+
+    const rowCasinoBtns = new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder()
+        .setCustomId('cfg:casino_send_panel')
+        .setLabel('Poster le panel Casino')
+        .setEmoji('🎰')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId('cfg:modal_casino_access')
+        .setLabel('ID Rôle / Salon')
+        .setEmoji('✏️')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('cfg:casino_clear_role')
+        .setLabel('Effacer le rôle')
+        .setStyle(ButtonStyle.Secondary)
+    );
+
+    components.push(rowCasinoRole, rowCasinoChannel, rowCasinoBtns);
   }
 
   return {embeds: [embed], components};
+}
+
+export function buildCasinoReactRolePanel(guild: Guild, cfg: GuildConfig) {
+  const botUser = guild.client.user;
+  const botName = botUser?.username || 'Casino';
+  const botAvatar = botUser?.displayAvatarURL({size: 128}) || undefined;
+  const gamesPrefix = getCategoryPrefix('jeux_equipes', cfg.prefix);
+  const ecoPrefix = getCategoryPrefix('economie', cfg.prefix);
+
+  const roleLine = cfg.casinoAccessRoleId
+    ? `🎁 **Rôle attribué :** <@&${cfg.casinoAccessRoleId}>`
+    : '🎁 **Rôle attribué :** *À configurer dans `+config casino`*';
+
+  const embed = new EmbedBuilder()
+    .setColor(0xd97706)
+    .setAuthor({name: botName, iconURL: botAvatar})
+    .setTitle(`🎰 Accès aux Casinos — ${guild.name}`)
+    .setThumbnail(guild.iconURL({size: 128}) || null)
+    .setDescription(
+      [
+        'Clique sur le bouton ci-dessous pour débloquer l’accès aux salons **Casino** du serveur !',
+        '',
+        roleLine,
+        `🎲 **Jeux disponibles :** Machines à sous, Roulette, Blackjack, Gift & Giveaways`,
+        `🪙 **Commandes rapides :** \`${gamesPrefix}casino\` · \`${gamesPrefix}gift\` · \`${ecoPrefix}balance\``,
+        '',
+        '-# Reclique à tout moment sur le bouton pour retirer le rôle.',
+      ].join('\n')
+    )
+    .setFooter({
+      text: `${botName} • Accès Casinos`,
+      iconURL: botAvatar,
+    })
+    .setTimestamp();
+
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId('casino_access:toggle')
+      .setLabel('Accéder aux Casinos')
+      .setEmoji('🎰')
+      .setStyle(ButtonStyle.Success)
+  );
+
+  return {embeds: [embed], components: [row]};
 }
 
 export function buildTicketPanel(guild: Guild) {

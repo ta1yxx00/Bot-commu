@@ -40,6 +40,7 @@ import {
 } from './commandsRegistry.ts';
 import {
   TICKET_CATEGORY_ORDER,
+  buildCasinoReactRolePanel,
   buildConfigPanel,
   buildGiveawayDraftPanel,
   buildGiveawayLiveEmbed,
@@ -832,7 +833,9 @@ export async function handleBotMessageCommand(
                 ? 'logs_welcome'
                 : argSec === 'eco'
                   ? 'eco_tickets'
-                  : 'general';
+                  : argSec === 'casino' || argSec === 'casinos'
+                    ? 'casino_access'
+                    : 'general';
         const panel = buildConfigPanel(guild, initialSection);
         await sendReply(panel);
         return;
@@ -5735,6 +5738,20 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
       return;
     }
 
+    if (interaction.isRoleSelectMenu() && interaction.customId === 'cfg:set_casino_role') {
+      cfg.casinoAccessRoleId = interaction.values[0];
+      botStorage.saveSoon();
+      await interaction.update(buildConfigPanel(guild, 'casino_access'));
+      return;
+    }
+
+    if (interaction.isChannelSelectMenu() && interaction.customId === 'cfg:set_casino_channel') {
+      cfg.casinoAccessChannelId = interaction.values[0];
+      botStorage.saveSoon();
+      await interaction.update(buildConfigPanel(guild, 'casino_access'));
+      return;
+    }
+
     if (interaction.isStringSelectMenu() && interaction.customId === 'cfg:ticket_cat_select') {
       const catKey = interaction.values[0] as TicketCategoryKey;
       await interaction.update(buildConfigPanel(guild, 'tickets', catKey));
@@ -5895,6 +5912,84 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
         );
         await interaction.showModal(modal);
         return;
+      } else if (action === 'casino_clear_role') {
+        cfg.casinoAccessRoleId = null;
+        section = 'casino_access';
+      } else if (action === 'casino_send_panel') {
+        if (!cfg.casinoAccessRoleId) {
+          await interaction.reply({
+            content: '⚠️ Choisissez d’abord un **rôle Accès Casino** avant de poster le panel.',
+            ephemeral: true,
+          });
+          return;
+        }
+        let targetChannel: GuildTextBasedChannel | null = null;
+        if (cfg.casinoAccessChannelId) {
+          const fetched = await guild.channels
+            .fetch(cfg.casinoAccessChannelId)
+            .catch(() => null);
+          if (fetched && fetched.isTextBased() && !fetched.isDMBased() && 'send' in fetched) {
+            targetChannel = fetched;
+          }
+        }
+        if (!targetChannel) {
+          const autoCh = guild.channels.cache.find(
+            (ch) =>
+              ch.type === ChannelType.GuildText &&
+              /acces[-_\s]*casinos?/i.test(ch.name)
+          );
+          if (autoCh && autoCh.isTextBased() && !autoCh.isDMBased() && 'send' in autoCh) {
+            targetChannel = autoCh;
+          }
+        }
+        if (
+          !targetChannel &&
+          interaction.channel &&
+          interaction.channel.isTextBased() &&
+          !interaction.channel.isDMBased() &&
+          'send' in interaction.channel
+        ) {
+          targetChannel = interaction.channel as GuildTextBasedChannel;
+        }
+        if (!targetChannel) {
+          await interaction.reply({
+            content: '❌ Impossible de trouver un salon texte valide pour poster le panel Casino.',
+            ephemeral: true,
+          });
+          return;
+        }
+        await targetChannel.send(buildCasinoReactRolePanel(guild, cfg));
+        await interaction.reply({
+          content: `🎰 Le panel **React-Rôle Casino** a été publié dans <#${targetChannel.id}> !`,
+          ephemeral: true,
+        });
+        return;
+      } else if (action === 'modal_casino_access') {
+        const modal = new ModalBuilder()
+          .setCustomId('cfg:submit_casino_access')
+          .setTitle('Accès Casino (ID Rôle / Salon)');
+        modal.addComponents(
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId('casino_role_id')
+              .setLabel('ID du rôle Accès Casino (vide = aucun)')
+              .setPlaceholder('Ex. 123456789012345678')
+              .setValue(cfg.casinoAccessRoleId || '')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(false)
+          ),
+          new ActionRowBuilder<TextInputBuilder>().addComponents(
+            new TextInputBuilder()
+              .setCustomId('casino_channel_id')
+              .setLabel('ID du salon #acces-casinos (vide = auto)')
+              .setPlaceholder('Ex. 123456789012345678')
+              .setValue(cfg.casinoAccessChannelId || '')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(false)
+          )
+        );
+        await interaction.showModal(modal);
+        return;
       } else if (action === 'modal_eco') {
         const modal = new ModalBuilder()
           .setCustomId('cfg:submit_eco')
@@ -6000,6 +6095,98 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
         ...buildConfigPanel(guild, 'general'),
         ephemeral: true,
       });
+      return;
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId === 'cfg:submit_casino_access') {
+      const rawRoleId = interaction.fields
+        .getTextInputValue('casino_role_id')
+        .trim()
+        .replace(/[<@&>]/g, '');
+      const rawChannelId = interaction.fields
+        .getTextInputValue('casino_channel_id')
+        .trim()
+        .replace(/[<#>]/g, '');
+
+      const notices: string[] = [];
+
+      if (!rawRoleId) {
+        cfg.casinoAccessRoleId = null;
+        notices.push('• **Rôle Accès Casino :** effacé.');
+      } else if (!/^\d{17,20}$/.test(rawRoleId)) {
+        notices.push(`• **Rôle Accès Casino :** ID invalide (\`${rawRoleId}\`).`);
+      } else {
+        const role = await guild.roles.fetch(rawRoleId).catch(() => null);
+        if (!role) {
+          notices.push(`• **Rôle Accès Casino :** rôle introuvable (\`${rawRoleId}\`).`);
+        } else {
+          cfg.casinoAccessRoleId = role.id;
+          notices.push(`• **Rôle Accès Casino :** <@&${role.id}> enregistré.`);
+        }
+      }
+
+      if (!rawChannelId) {
+        cfg.casinoAccessChannelId = null;
+        notices.push('• **Salon Accès Casino :** mode auto (`#acces-casinos` ou salon actuel).');
+      } else if (!/^\d{17,20}$/.test(rawChannelId)) {
+        notices.push(`• **Salon Accès Casino :** ID invalide (\`${rawChannelId}\`).`);
+      } else {
+        const ch = await guild.channels.fetch(rawChannelId).catch(() => null);
+        if (!ch || ch.type !== ChannelType.GuildText) {
+          notices.push(`• **Salon Accès Casino :** salon texte introuvable (\`${rawChannelId}\`).`);
+        } else {
+          cfg.casinoAccessChannelId = ch.id;
+          notices.push(`• **Salon Accès Casino :** <#${ch.id}> enregistré.`);
+        }
+      }
+
+      botStorage.saveSoon();
+      await interaction.reply({
+        content: notices.join('\n'),
+        ...buildConfigPanel(guild, 'casino_access'),
+        ephemeral: true,
+      });
+      return;
+    }
+
+    if (interaction.isButton() && interaction.customId === 'casino_access:toggle') {
+      if (!cfg.casinoAccessRoleId) {
+        await interaction.reply({
+          content: '⚠️ Aucun rôle d’accès Casino n’est configuré pour le moment (`+config casino`).',
+          ephemeral: true,
+        });
+        return;
+      }
+      const member = await guild.members.fetch(interaction.user.id).catch(() => null);
+      if (!member) return;
+      const role = await guild.roles.fetch(cfg.casinoAccessRoleId).catch(() => null);
+      if (!role) {
+        await interaction.reply({
+          content: '❌ Le rôle Casino configuré est introuvable sur ce serveur.',
+          ephemeral: true,
+        });
+        return;
+      }
+      try {
+        if (member.roles.cache.has(role.id)) {
+          await member.roles.remove(role.id, 'React-rôle accès Casino (retrait)');
+          await interaction.reply({
+            content: `❌ Le rôle <@&${role.id}> t’a été retiré.`,
+            ephemeral: true,
+          });
+        } else {
+          await member.roles.add(role.id, 'React-rôle accès Casino (ajout)');
+          await interaction.reply({
+            content: `🎰 Bienvenue ! Le rôle <@&${role.id}> t’a été ajouté. Bon jeu dans les casinos !`,
+            ephemeral: true,
+          });
+        }
+      } catch {
+        await interaction.reply({
+          content: '❌ Impossible de modifier ce rôle (vérifie que le rôle du bot est placé **au-dessus** du rôle Casino et qu’il a la permission **Gérer les rôles**).',
+          ephemeral: true,
+        });
+      }
       return;
     }
 
