@@ -22,11 +22,36 @@ export interface CommandDefinition {
   minPerm?: number;
 }
 
+export type SanctionFilterKey =
+  | 'all'
+  | 'bans'
+  | 'blacklist'
+  | 'mutes'
+  | 'warns'
+  | 'blrank'
+  | 'derank';
+
 export interface SanctionRecord {
   id: string;
   userId: string;
   moderatorId: string;
-  type: 'warn' | 'mute' | 'cmute' | 'kick' | 'ban' | 'softban' | 'tempban';
+  type:
+    | 'warn'
+    | 'unwarn'
+    | 'mute'
+    | 'unmute'
+    | 'cmute'
+    | 'uncmute'
+    | 'kick'
+    | 'ban'
+    | 'unban'
+    | 'softban'
+    | 'tempban'
+    | 'bl'
+    | 'unbl'
+    | 'blrank'
+    | 'unblrank'
+    | 'derank';
   reason: string;
   createdAt: number;
   expiresAt?: number;

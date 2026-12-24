@@ -222,8 +222,8 @@ export const UNIFIED_COMMANDS: CommandDefinition[] = [
   },
   {
     name: 'sanctions',
-    usage: '-sanctions <@membre>',
-    description: 'Affiche le casier complet (warns, mutes, kicks, bans) d’un membre.',
+    usage: '-sanctions <@membre|ID>',
+    description: 'Affiche les sanctions en cours et l’historique filtrable d’un membre ou ID.',
     category: 'sanctions',
     minPerm: 1,
   },

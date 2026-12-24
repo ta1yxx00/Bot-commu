@@ -47,6 +47,7 @@ import {
   buildHelpPanel,
   buildInfoSupportEmbed,
   buildMyPermissionsPanel,
+  buildSanctionsPanel,
   buildSupportInfoPanel,
   buildTicketPanel,
   buildTicketWelcomeMessage,
@@ -64,6 +65,7 @@ import type {
   CommandCategoryId,
   GiveawayConfig,
   GuildConfig,
+  SanctionFilterKey,
   TicketCategoryKey,
   WinnerCardTheme,
 } from './types.ts';
@@ -1737,7 +1739,21 @@ export async function handleBotMessageCommand(
           await sendReply({embeds: [replyEmbed(cfg, '❌ ID invalide', `Utilisation : \`${prefix}unban <ID>\``, 0xdc2626)]});
           return;
         }
-        await guild.members.unban(id, `Débanni par ${message.author.tag}`);
+        const reason = args.slice(1).join(' ') || 'Débannissement';
+        await guild.members.unban(id, `Débanni par ${message.author.tag} — ${reason}`);
+        for (const s of cfg.sanctions) {
+          if (s.userId === id && (s.type === 'ban' || s.type === 'tempban')) s.active = false;
+        }
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: id,
+          moderatorId: message.author.id,
+          type: 'unban',
+          reason,
+          createdAt: Date.now(),
+          active: false,
+        });
+        botStorage.saveSoon();
         await sendReply({embeds: [replyEmbed(cfg, '✅ Membre débanni', `L’utilisateur \`${id}\` a été débanni.`)]});
         return;
       }
@@ -1909,22 +1925,15 @@ export async function handleBotMessageCommand(
 
       case 'sanctions': {
         const id = resolveTargetId(args[0]) || message.author.id;
-        const list = cfg.sanctions.filter((s) => s.userId === id);
-        await sendReply({
-          embeds: [
-            replyEmbed(
-              cfg,
-              `📋 Casier de l’utilisateur (${list.length})`,
-              list.length > 0
-                ? list
-                    .slice(-12)
-                    .reverse()
-                    .map((s) => `• \`#${s.id}\` **${s.type.toUpperCase()}** — ${s.reason} *(par <@${s.moderatorId}>, <t:${Math.floor(s.createdAt / 1000)}:R>)*`)
-                    .join('\n')
-                : 'Aucune sanction enregistrée dans le casier.'
-            ),
-          ],
+        const activeItems = await collectActiveSanctions(guild, cfg, id);
+        const panel = buildSanctionsPanel({
+          cfg,
+          targetUserId: id,
+          filter: 'all',
+          page: 0,
+          activeItems,
         });
+        await sendReply(panel);
         return;
       }
 
@@ -2019,6 +2028,15 @@ export async function handleBotMessageCommand(
         for (const s of cfg.sanctions) {
           if (s.userId === target.id && s.type === 'mute') s.active = false;
         }
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: target.id,
+          moderatorId: message.author.id,
+          type: 'unmute',
+          reason: args.slice(1).join(' ') || 'Démute',
+          createdAt: Date.now(),
+          active: false,
+        });
         botStorage.saveSoon();
         await sendReply({embeds: [replyEmbed(cfg, '🔊 Mute retiré', `<@${target.id}> peut de nouveau parler.`)]});
         return;
@@ -2255,6 +2273,16 @@ export async function handleBotMessageCommand(
         }
         const removable = target.roles.cache.filter((r) => r.editable && r.id !== guild.id);
         await target.roles.remove(removable, `Derank par ${message.author.tag}`);
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: target.id,
+          moderatorId: message.author.id,
+          type: 'derank',
+          reason: args.slice(1).join(' ') || `${removable.size} rôle(s) retiré(s)`,
+          createdAt: Date.now(),
+          active: false,
+        });
+        botStorage.saveSoon();
         await sendReply({embeds: [replyEmbed(cfg, '⬇️ Derank effectué', `**${removable.size}** rôle(s) retiré(s) à <@${target.id}>.`)]});
         return;
       }
@@ -2579,6 +2607,15 @@ export async function handleBotMessageCommand(
         const reason = args.slice(1).join(' ') || 'Blacklist globale';
         if (!id) return;
         globalDb.globalBlacklist[id] = {reason, by: message.author.id, at: Date.now()};
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: id,
+          moderatorId: message.author.id,
+          type: 'bl',
+          reason,
+          createdAt: Date.now(),
+          active: true,
+        });
         botStorage.saveSoon();
         for (const g of message.client.guilds.cache.values()) {
           await g.members.ban(id, {reason: `Blacklist globale : ${reason}`}).catch(() => {});
@@ -2591,6 +2628,18 @@ export async function handleBotMessageCommand(
         const id = resolveTargetId(args[0]);
         if (!id) return;
         delete globalDb.globalBlacklist[id];
+        for (const s of cfg.sanctions) {
+          if (s.userId === id && s.type === 'bl') s.active = false;
+        }
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: id,
+          moderatorId: message.author.id,
+          type: 'unbl',
+          reason: args.slice(1).join(' ') || 'Retrait blacklist globale',
+          createdAt: Date.now(),
+          active: false,
+        });
         botStorage.saveSoon();
         for (const g of message.client.guilds.cache.values()) {
           await g.members.unban(id).catch(() => {});
@@ -2636,7 +2685,17 @@ export async function handleBotMessageCommand(
       case 'blrank': {
         const id = resolveTargetId(args[0]);
         if (!id) return;
-        cfg.blRank[id] = args.slice(1).join(' ') || 'Blacklist rank';
+        const reason = args.slice(1).join(' ') || 'Blacklist rank';
+        cfg.blRank[id] = reason;
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: id,
+          moderatorId: message.author.id,
+          type: 'blrank',
+          reason,
+          createdAt: Date.now(),
+          active: true,
+        });
         botStorage.saveSoon();
         await sendReply({embeds: [replyEmbed(cfg, '🚫 Blacklist de rang', `<@${id}> ne peut plus recevoir de rôles automatiques.`)]});
         return;
@@ -2646,6 +2705,18 @@ export async function handleBotMessageCommand(
         const id = resolveTargetId(args[0]);
         if (!id) return;
         delete cfg.blRank[id];
+        for (const s of cfg.sanctions) {
+          if (s.userId === id && s.type === 'blrank') s.active = false;
+        }
+        cfg.sanctions.push({
+          id: crypto.randomUUID().slice(0, 6),
+          userId: id,
+          moderatorId: message.author.id,
+          type: 'unblrank',
+          reason: args.slice(1).join(' ') || 'Retrait blacklist rank',
+          createdAt: Date.now(),
+          active: false,
+        });
         botStorage.saveSoon();
         await sendReply({embeds: [replyEmbed(cfg, '✅ BL Rank retirée', `<@${id}> peut de nouveau recevoir des rôles.`)]});
         return;
@@ -5608,12 +5679,109 @@ export async function handleBotMessageCommand(
 // Interactive Buttons, Select Menus & Modals Handler
 // ============================================================================
 
+async function collectActiveSanctions(
+  guild: Guild,
+  cfg: GuildConfig,
+  userId: string
+): Promise<string[]> {
+  const items: string[] = [];
+  const now = Date.now();
+  const globalDb = botStorage.getRaw();
+
+  // Live Discord ban check
+  const banEntry = await guild.bans.fetch(userId).catch(() => null);
+  if (banEntry) {
+    const tempBan = cfg.sanctions.find(
+      (s) => s.userId === userId && s.type === 'tempban' && s.active && s.expiresAt && s.expiresAt > now
+    );
+    const expText = tempBan?.expiresAt
+      ? ` · expire <t:${Math.floor(tempBan.expiresAt / 1000)}:R>`
+      : '';
+    items.push(
+      `🚫 **Bannissement actif** · ${banEntry.reason || 'Aucune raison'}${expText}`
+    );
+  }
+
+  // Global blacklist check
+  const blEntry = globalDb.globalBlacklist[userId];
+  if (blEntry) {
+    items.push(
+      `🚷 **Blacklist globale** · ${blEntry.reason || 'Aucune raison'}\n-# par <@${blEntry.by}> · <t:${Math.floor(blEntry.at / 1000)}:f>`
+    );
+  }
+
+  // Blrank check
+  if (cfg.blRank[userId]) {
+    items.push(`🔒 **Blrank actif** · ${cfg.blRank[userId]}`);
+  }
+
+  // Live member timeout / mute role check
+  const member = await guild.members.fetch(userId).catch(() => null);
+  if (member) {
+    if (
+      member.communicationDisabledUntilTimestamp &&
+      member.communicationDisabledUntilTimestamp > now
+    ) {
+      items.push(
+        `🔇 **Timeout actif** · expire <t:${Math.floor(member.communicationDisabledUntilTimestamp / 1000)}:R>`
+      );
+    } else if (cfg.mutedRoleId && member.roles.cache.has(cfg.mutedRoleId)) {
+      items.push(`🔇 **Rôle muet actif** · <@&${cfg.mutedRoleId}>`);
+    }
+  }
+
+  // Any remaining active cmute records not expired
+  for (const s of cfg.sanctions) {
+    if (s.userId !== userId || !s.active) continue;
+    if (s.expiresAt && s.expiresAt <= now) continue;
+    if (s.type === 'cmute') {
+      const expText = s.expiresAt ? ` · expire <t:${Math.floor(s.expiresAt / 1000)}:R>` : '';
+      items.push(`🔇 **Mute salon actif** · ${s.reason || 'Aucune raison'}${expText}`);
+    }
+  }
+
+  return items;
+}
+
 export async function handleBotInteraction(interaction: Interaction): Promise<void> {
   if (!interaction.guild) return;
   const guild = interaction.guild;
   const cfg = botStorage.getGuild(guild.id);
 
   try {
+    // 0. -sanctions panel interactions (Components V2)
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith('sanctions:filter:')) {
+      const targetUserId = interaction.customId.split(':')[2];
+      const filter = (interaction.values[0] || 'all') as SanctionFilterKey;
+      const activeItems = await collectActiveSanctions(guild, cfg, targetUserId);
+      const panel = buildSanctionsPanel({
+        cfg,
+        targetUserId,
+        filter,
+        page: 0,
+        activeItems,
+      });
+      await interaction.update(panel);
+      return;
+    }
+
+    if (interaction.isButton() && interaction.customId.startsWith('sanctions:page:')) {
+      const parts = interaction.customId.split(':');
+      const targetUserId = parts[2];
+      const filter = (parts[3] || 'all') as SanctionFilterKey;
+      const page = Number.parseInt(parts[4] || '0', 10) || 0;
+      const activeItems = await collectActiveSanctions(guild, cfg, targetUserId);
+      const panel = buildSanctionsPanel({
+        cfg,
+        targetUserId,
+        filter,
+        page,
+        activeItems,
+      });
+      await interaction.update(panel);
+      return;
+    }
+
     // 1. -help interactions (Components V2)
     const getInteractionLevel = async (): Promise<number> => {
       const member = await guild.members.fetch(interaction.user.id).catch(() => null);

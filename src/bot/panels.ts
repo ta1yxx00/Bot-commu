@@ -28,6 +28,8 @@ import type {
   CommandCategoryId,
   GiveawayConfig,
   GuildConfig,
+  SanctionFilterKey,
+  SanctionRecord,
   TicketCategoryConfig,
   TicketCategoryKey,
   WinnerCardTheme,
@@ -452,6 +454,186 @@ export function buildInfoSupportEmbed(guild: Guild, cfg: GuildConfig): EmbedBuil
 
 function cfgPrefix(cfg: GuildConfig): string {
   return cfg.prefix || '-';
+}
+
+export const SANCTION_FILTERS: Array<{
+  key: SanctionFilterKey;
+  label: string;
+  emoji: string;
+}> = [
+  {key: 'all', label: 'Toutes', emoji: '📋'},
+  {key: 'bans', label: 'Bannissements', emoji: '🚫'},
+  {key: 'blacklist', label: 'Blacklist', emoji: '🚷'},
+  {key: 'mutes', label: 'Mutes', emoji: '🔇'},
+  {key: 'warns', label: 'Avertissements', emoji: '⚠️'},
+  {key: 'blrank', label: 'Blrank', emoji: '🔒'},
+  {key: 'derank', label: 'Derank', emoji: '⬇️'},
+];
+
+const SANCTION_TYPE_DISPLAY: Record<
+  SanctionRecord['type'],
+  {emoji: string; label: string}
+> = {
+  warn: {emoji: '⚠️', label: 'Avertissement'},
+  unwarn: {emoji: '↩️', label: 'Avertissement retiré'},
+  mute: {emoji: '🔇', label: 'Mute'},
+  unmute: {emoji: '🔊', label: 'Démute'},
+  cmute: {emoji: '🔇', label: 'Mute salon'},
+  uncmute: {emoji: '🔊', label: 'Démute salon'},
+  kick: {emoji: '👢', label: 'Expulsion'},
+  ban: {emoji: '🚫', label: 'Bannissement'},
+  tempban: {emoji: '⏳', label: 'Bannissement temporaire'},
+  softban: {emoji: '🧹', label: 'Softban'},
+  unban: {emoji: '↩️', label: 'Débannissement'},
+  bl: {emoji: '🚷', label: 'Blacklist'},
+  unbl: {emoji: '↩️', label: 'Retrait Blacklist'},
+  blrank: {emoji: '🔒', label: 'Blrank'},
+  unblrank: {emoji: '🔓', label: 'Retrait Blrank'},
+  derank: {emoji: '⬇️', label: 'Derank'},
+};
+
+function matchesSanctionFilter(
+  type: SanctionRecord['type'],
+  filter: SanctionFilterKey
+): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'bans') {
+    return type === 'ban' || type === 'tempban' || type === 'softban' || type === 'unban';
+  }
+  if (filter === 'blacklist') return type === 'bl' || type === 'unbl';
+  if (filter === 'mutes') {
+    return type === 'mute' || type === 'unmute' || type === 'cmute' || type === 'uncmute';
+  }
+  if (filter === 'warns') return type === 'warn' || type === 'unwarn';
+  if (filter === 'blrank') return type === 'blrank' || type === 'unblrank';
+  if (filter === 'derank') return type === 'derank';
+  return true;
+}
+
+export function buildSanctionsPanel(opts: {
+  cfg: GuildConfig;
+  targetUserId: string;
+  filter: SanctionFilterKey;
+  page: number;
+  activeItems: string[];
+}) {
+  const allUserSanctions = opts.cfg.sanctions
+    .filter((s) => s.userId === opts.targetUserId)
+    .sort((a, b) => b.createdAt - a.createdAt);
+
+  // Track warn level numbers chronologically for display
+  const warnLevels = new Map<string, number>();
+  const chronoWarns = opts.cfg.sanctions
+    .filter((s) => s.userId === opts.targetUserId && s.type === 'warn')
+    .sort((a, b) => a.createdAt - b.createdAt);
+  chronoWarns.forEach((w, idx) => warnLevels.set(w.id, idx + 1));
+
+  const filtered = allUserSanctions.filter((s) =>
+    matchesSanctionFilter(s.type, opts.filter)
+  );
+  const perPage = 5;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+  const safePage = Math.max(0, Math.min(opts.page, totalPages - 1));
+  const slice = filtered.slice(safePage * perPage, (safePage + 1) * perPage);
+
+  const filterMeta =
+    SANCTION_FILTERS.find((f) => f.key === opts.filter) || SANCTION_FILTERS[0];
+
+  const activeText =
+    opts.activeItems.length > 0
+      ? opts.activeItems.join('\n')
+      : '✅ Aucune sanction en cours';
+
+  const historyLines = slice.map((s) => {
+    const info = SANCTION_TYPE_DISPLAY[s.type] || {
+      emoji: '•',
+      label: s.type.toUpperCase(),
+    };
+    const ts = Math.floor(s.createdAt / 1000);
+    const extras: string[] = [];
+    if (s.type === 'warn') {
+      const lvl = warnLevels.get(s.id);
+      if (lvl) extras.push(`niveau **${lvl}**`);
+    }
+    if (s.expiresAt) {
+      const expTs = Math.floor(s.expiresAt / 1000);
+      extras.push(s.active && s.expiresAt > Date.now() ? `fin <t:${expTs}:R>` : 'expirée');
+    }
+    const extraSuffix = extras.length > 0 ? ` · ${extras.join(' · ')}` : '';
+    const safeReason = (s.reason || 'Aucune raison').slice(0, 140);
+    return `${info.emoji} **${info.label}** · ${safeReason}\n-# par <@${s.moderatorId}> · <t:${ts}:f>${extraSuffix}`;
+  });
+
+  const historyText =
+    historyLines.length > 0
+      ? historyLines.join('\n\n')
+      : '-# Aucune sanction enregistrée pour ce filtre.';
+
+  const selectRow = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(`sanctions:filter:${opts.targetUserId}`)
+      .setPlaceholder('Filtrer les sanctions')
+      .addOptions(
+        SANCTION_FILTERS.map((f) => ({
+          label: f.label,
+          value: f.key,
+          emoji: f.emoji,
+          default: f.key === opts.filter,
+        }))
+      )
+  );
+
+  const navRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`sanctions:page:${opts.targetUserId}:${opts.filter}:${safePage - 1}`)
+      .setLabel('Précédent')
+      .setEmoji('⬅️')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage <= 0),
+    new ButtonBuilder()
+      .setCustomId(`sanctions:page:${opts.targetUserId}:${opts.filter}:${safePage + 1}`)
+      .setLabel('Suivant')
+      .setEmoji('➡️')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(safePage >= totalPages - 1)
+  );
+
+  const countWord = filtered.length > 1 ? 'sanctions' : 'sanction';
+  const container = new ContainerBuilder()
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`# 🕒 Sanctions de <@${opts.targetUserId}>`),
+      new TextDisplayBuilder().setContent(
+        `-# ID ${opts.targetUserId} · ${filterMeta.emoji} ${filterMeta.label} · **${filtered.length}** ${countWord} · page ${safePage + 1}/${totalPages}`
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`### 🛡️ En cours\n${activeText}`)
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`### 📜 Historique\n${historyText}`)
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addActionRowComponents(selectRow)
+    .addActionRowComponents(navRow);
+
+  return {
+    components: [container],
+    flags: MessageFlags.IsComponentsV2 as const,
+  };
 }
 
 export type ConfigSection =
