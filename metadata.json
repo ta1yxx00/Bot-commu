@@ -1,0 +1,6 @@
+{
+  "name": "BotDesk",
+  "description": "Console d'administration et de pilotage en temps réel pour votre bot Discord.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
