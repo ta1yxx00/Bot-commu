@@ -342,6 +342,41 @@ export async function relayDiscussionMessage(message: Message): Promise<void> {
   }
 }
 
+function findTargetGiveaway(
+  cfg: GuildConfig,
+  channelId: string,
+  arg: string | undefined,
+  repliedMessageId: string | undefined,
+  mode: 'any' | 'active' | 'ended' | 'paused'
+) {
+  const matchesMode = (g: GuildConfig['giveaways'][number]) => {
+    if (mode === 'active') return !g.ended;
+    if (mode === 'ended') return g.ended;
+    if (mode === 'paused') return !g.ended && Boolean(g.paused);
+    return true;
+  };
+
+  if (arg) {
+    const clean = arg.trim();
+    const byId = cfg.giveaways.find(
+      (g) => g.id.toLowerCase() === clean.toLowerCase() || g.messageId === clean
+    );
+    if (byId) return byId;
+  }
+
+  if (repliedMessageId) {
+    const byReply = cfg.giveaways.find((g) => g.messageId === repliedMessageId);
+    if (byReply) return byReply;
+  }
+
+  const sameChannel = [...cfg.giveaways]
+    .reverse()
+    .find((g) => g.channelId === channelId && matchesMode(g));
+  if (sameChannel) return sameChannel;
+
+  return [...cfg.giveaways].reverse().find(matchesMode) || null;
+}
+
 export async function finalizeGiveaway(
   client: Client,
   guildId: string,
@@ -352,6 +387,8 @@ export async function finalizeGiveaway(
   if (!gw || gw.ended) return;
 
   gw.ended = true;
+  gw.paused = false;
+  gw.pausedRemainingMs = undefined;
   const pool = [...gw.participants];
   const winners: string[] = [];
   while (winners.length < gw.winnersCount && pool.length > 0) {
@@ -359,6 +396,7 @@ export async function finalizeGiveaway(
     const [picked] = pool.splice(idx, 1);
     if (picked) winners.push(picked);
   }
+  gw.winnerIds = winners;
   botStorage.saveNow();
 
   try {
@@ -367,6 +405,7 @@ export async function finalizeGiveaway(
     if (!ch || !ch.isTextBased() || ch.isDMBased() || !('send' in ch)) return;
 
     const updatedEmbed = buildGiveawayLiveEmbed({
+      id: gw.id,
       prize: gw.prize,
       description: gw.description,
       endsAt: gw.endsAt,
@@ -549,6 +588,30 @@ export async function handleBotMessageCommand(
   } else if (cmdInput === 'del' && args[0]?.toLowerCase() === 'perm') {
     cmdInput = 'perms';
     args[0] = 'del';
+  } else if ((cmdInput === 'gw' || cmdInput === 'giveaway') && args[0]) {
+    const sub = args[0].toLowerCase();
+    const gwSubMap: Record<string, string> = {
+      start: 'gstart',
+      create: 'gstart',
+      end: 'gend',
+      stop: 'gend',
+      reroll: 'greroll',
+      rerolles: 'greroll',
+      list: 'glist',
+      liste: 'glist',
+      info: 'ginfo',
+      infos: 'ginfo',
+      pause: 'gpause',
+      resume: 'gresume',
+      unpause: 'gresume',
+      delete: 'gdelete',
+      del: 'gdelete',
+      cancel: 'gdelete',
+    };
+    if (gwSubMap[sub]) {
+      cmdInput = gwSubMap[sub];
+      args.shift();
+    }
   }
 
   const def = COMMAND_BY_NAME.get(cmdInput);
@@ -1047,6 +1110,490 @@ export async function handleBotMessageCommand(
         giveawayDrafts.set(message.author.id, draft);
         const panel = buildGiveawayDraftPanel(guild, draft);
         await sendReply(panel);
+        return;
+      }
+
+      case 'gstart': {
+        const durArg = args[0];
+        const winnersArg = args[1];
+        const prizeText = args.slice(2).join(' ').trim();
+        const durMs = durArg ? parseDurationMs(durArg) : null;
+        const winnersCount = Number.parseInt(winnersArg || '', 10);
+
+        if (!durMs || !Number.isFinite(winnersCount) || winnersCount < 1 || !prizeText) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '🎉 Lancer un giveaway rapide',
+                `Utilisation : \`${matchedPrefix}gstart <durée> <gagnants> <lot>\`\nExemple : \`${matchedPrefix}gw start 2h 1 Nitro Boost\``
+              ),
+            ],
+          });
+          return;
+        }
+
+        const gwId = crypto.randomUUID().slice(0, 8);
+        const endsAt = Date.now() + durMs;
+        const safeWinners = Math.min(20, winnersCount);
+        const embed = buildGiveawayLiveEmbed({
+          id: gwId,
+          prize: prizeText,
+          description: 'Cliquez sur le bouton ci-dessous pour tenter votre chance !',
+          endsAt,
+          winnersCount: safeWinners,
+          participantsCount: 0,
+          hostId: message.author.id,
+          emoji: '🎉',
+          theme: cfg.cardTheme,
+          ended: false,
+        });
+
+        const joinBtn = new ButtonBuilder()
+          .setCustomId(`gw:join:${gwId}`)
+          .setLabel('Participer — 0')
+          .setEmoji('🎉')
+          .setStyle(ButtonStyle.Primary);
+
+        const posted = await sendChannel({
+          embeds: [embed],
+          components: [new ActionRowBuilder<ButtonBuilder>().addComponents(joinBtn)],
+        });
+        if (!posted) return;
+
+        cfg.giveaways.push({
+          id: gwId,
+          guildId: guild.id,
+          channelId: message.channelId,
+          messageId: posted.id,
+          hostId: message.author.id,
+          prize: prizeText,
+          description: 'Cliquez sur le bouton ci-dessous pour tenter votre chance !',
+          winnersCount: safeWinners,
+          emoji: '🎉',
+          cardTheme: cfg.cardTheme,
+          endsAt,
+          participants: [],
+          ended: false,
+        });
+        botStorage.saveSoon();
+        await message.delete().catch(() => {});
+        return;
+      }
+
+      case 'gend': {
+        const gw = findTargetGiveaway(
+          cfg,
+          message.channelId,
+          args[0],
+          message.reference?.messageId,
+          'active'
+        );
+        if (!gw) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Giveaway introuvable',
+                `Aucun giveaway actif trouvé. Indiquez l’ID : \`${matchedPrefix}gw end <ID|messageID>\` (voir \`${matchedPrefix}gw list\`).`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        if (gw.ended) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                'ℹ️ Giveaway déjà terminé',
+                `Le giveaway \`${gw.id}\` (**${gw.prize}**) est déjà terminé. Utilisez \`${matchedPrefix}gw reroll ${gw.id}\` pour relancer un tirage.`
+              ),
+            ],
+          });
+          return;
+        }
+        await finalizeGiveaway(message.client, guild.id, gw.id);
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              '🏁 Giveaway terminé manuellement',
+              `Le giveaway \`${gw.id}\` (**${gw.prize}**) a été clôturé et les gagnants ont été tirés dans <#${gw.channelId}>.`
+            ),
+          ],
+        });
+        return;
+      }
+
+      case 'greroll': {
+        const gw = findTargetGiveaway(
+          cfg,
+          message.channelId,
+          args[0],
+          message.reference?.messageId,
+          'ended'
+        );
+        if (!gw) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Giveaway introuvable',
+                `Aucun giveaway terminé trouvé. Indiquez l’ID : \`${matchedPrefix}gw reroll <ID|messageID> [nb]\` (voir \`${matchedPrefix}gw list\`).`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        if (!gw.ended) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '⚠️ Giveaway encore actif',
+                `Terminez d’abord le giveaway \`${gw.id}\` avec \`${matchedPrefix}gw end ${gw.id}\` avant de faire un reroll.`
+              ),
+            ],
+          });
+          return;
+        }
+        if (gw.participants.length === 0) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Aucun participant',
+                `Personne n’a participé au giveaway \`${gw.id}\` (**${gw.prize}**).`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+
+        const requestedRaw = args[0] && /^\d{1,2}$/.test(args[0]) ? args[0] : args[1];
+        const rerollCount = Math.max(
+          1,
+          Math.min(10, Number.parseInt(requestedRaw || '', 10) || 1)
+        );
+        const prevWinners = new Set(gw.winnerIds || []);
+        let pool = gw.participants.filter((id) => !prevWinners.has(id));
+        if (pool.length === 0) {
+          pool = [...gw.participants];
+        }
+        const newWinners: string[] = [];
+        while (newWinners.length < rerollCount && pool.length > 0) {
+          const idx = Math.floor(Math.random() * pool.length);
+          const [picked] = pool.splice(idx, 1);
+          if (picked) newWinners.push(picked);
+        }
+        gw.winnerIds = Array.from(new Set([...(gw.winnerIds || []), ...newWinners]));
+        botStorage.saveSoon();
+
+        const attachments: AttachmentBuilder[] = [];
+        for (const winnerId of newWinners.slice(0, 4)) {
+          const user = await message.client.users.fetch(winnerId).catch(() => null);
+          if (user) {
+            const png = await renderWinnerCard({
+              theme: gw.cardTheme,
+              displayName: user.globalName || user.username,
+              username: user.username,
+              prize: gw.prize,
+              serverName: guild.name,
+              avatarUrl: user.displayAvatarURL({size: 256}),
+              emojiLabel: 'REROLL GIVEAWAY',
+            });
+            attachments.push(new AttachmentBuilder(png, {name: `reroll-${user.id}.png`}));
+          }
+        }
+
+        await sendChannel({
+          content: `🔁 **Reroll** du giveaway **${gw.prize}** (\`${gw.id}\`) ! Nouveau(x) gagnant(s) : ${newWinners.map((id) => `<@${id}>`).join(', ')} 🎉`,
+          files: attachments,
+        });
+        return;
+      }
+
+      case 'glist': {
+        const active = cfg.giveaways.filter((g) => !g.ended);
+        const recentEnded = cfg.giveaways.filter((g) => g.ended).slice(-5).reverse();
+
+        const activeLines = active.map((g) => {
+          const status = g.paused
+            ? '⏸️ En pause'
+            : `⏱️ Fin <t:${Math.floor(g.endsAt / 1000)}:R>`;
+          const link = `https://discord.com/channels/${guild.id}/${g.channelId}/${g.messageId}`;
+          return `\`${g.id}\` · ${g.emoji} [**${g.prize}**](${link}) — ${status} · \`${g.participants.length}\` participant(s) · <#${g.channelId}>`;
+        });
+
+        const endedLines = recentEnded.map((g) => {
+          const winnersText =
+            g.winnerIds && g.winnerIds.length > 0
+              ? g.winnerIds.map((id) => `<@${id}>`).join(', ')
+              : 'Aucun';
+          return `\`${g.id}\` · **${g.prize}** — Gagnant(s) : ${winnersText}`;
+        });
+
+        const embed = replyEmbed(
+          cfg,
+          `🎉 Giveaways — ${guild.name}`,
+          [
+            `**En cours / En pause (${active.length}) :**`,
+            activeLines.length > 0 ? activeLines.join('\n') : '*Aucun giveaway actif.*',
+            '',
+            `**Récemment terminés (${recentEnded.length}) :**`,
+            endedLines.length > 0 ? endedLines.join('\n') : '*Aucun giveaway terminé.*',
+            '',
+            `-# Commandes : \`${matchedPrefix}gw start\` · \`${matchedPrefix}gw end\` · \`${matchedPrefix}gw reroll\` · \`${matchedPrefix}gw pause\` · \`${matchedPrefix}gw resume\` · \`${matchedPrefix}gw delete\``,
+          ].join('\n')
+        );
+        await sendReply({embeds: [embed]});
+        return;
+      }
+
+      case 'ginfo': {
+        const gw = findTargetGiveaway(
+          cfg,
+          message.channelId,
+          args[0],
+          message.reference?.messageId,
+          'any'
+        );
+        if (!gw) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Giveaway introuvable',
+                `Utilisez \`${matchedPrefix}gw list\` pour voir les IDs disponibles.`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        const link = `https://discord.com/channels/${guild.id}/${gw.channelId}/${gw.messageId}`;
+        const status = gw.ended ? '🏁 Terminé' : gw.paused ? '⏸️ En pause' : '🟢 En cours';
+        const winnersText =
+          gw.winnerIds && gw.winnerIds.length > 0
+            ? gw.winnerIds.map((id) => `<@${id}>`).join(', ')
+            : gw.ended
+              ? 'Aucun participant'
+              : 'Pas encore tiré';
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              `${gw.emoji} Infos Giveaway — ${gw.prize}`,
+              [
+                `**ID :** \`${gw.id}\` · [Aller au message](${link})`,
+                `**Statut :** ${status}`,
+                `**Salon :** <#${gw.channelId}>`,
+                `**Organisé par :** <@${gw.hostId}>`,
+                `**Gagnants prévus :** \`${gw.winnersCount}\``,
+                `**Participants :** \`${gw.participants.length}\``,
+                `**Fin :** ${gw.paused ? '*En pause*' : `<t:${Math.floor(gw.endsAt / 1000)}:F> (<t:${Math.floor(gw.endsAt / 1000)}:R>)`}`,
+                `**Vainqueur(s) :** ${winnersText}`,
+              ].join('\n')
+            ),
+          ],
+        });
+        return;
+      }
+
+      case 'gpause': {
+        const gw = findTargetGiveaway(
+          cfg,
+          message.channelId,
+          args[0],
+          message.reference?.messageId,
+          'active'
+        );
+        if (!gw || gw.ended) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Giveaway actif introuvable',
+                `Indiquez l’ID d’un giveaway en cours : \`${matchedPrefix}gw pause <ID>\`.`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        if (gw.paused) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                'ℹ️ Déjà en pause',
+                `Le giveaway \`${gw.id}\` est déjà en pause. Utilisez \`${matchedPrefix}gw resume ${gw.id}\` pour le reprendre.`
+              ),
+            ],
+          });
+          return;
+        }
+        gw.paused = true;
+        gw.pausedRemainingMs = Math.max(10_000, gw.endsAt - Date.now());
+        botStorage.saveSoon();
+
+        const ch = await guild.channels.fetch(gw.channelId).catch(() => null);
+        if (ch && ch.isTextBased() && !ch.isDMBased()) {
+          const msg = await ch.messages.fetch(gw.messageId).catch(() => null);
+          if (msg) {
+            const updatedEmbed = buildGiveawayLiveEmbed({
+              id: gw.id,
+              prize: gw.prize,
+              description: gw.description,
+              endsAt: gw.endsAt,
+              winnersCount: gw.winnersCount,
+              participantsCount: gw.participants.length,
+              hostId: gw.hostId,
+              emoji: gw.emoji,
+              theme: gw.cardTheme,
+              ended: false,
+              paused: true,
+            });
+            const pausedBtn = new ButtonBuilder()
+              .setCustomId(`gw:join:${gw.id}`)
+              .setLabel(`En pause (${gw.participants.length})`)
+              .setEmoji('⏸️')
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(true);
+            await msg
+              .edit({
+                embeds: [updatedEmbed],
+                components: [new ActionRowBuilder<ButtonBuilder>().addComponents(pausedBtn)],
+              })
+              .catch(() => {});
+          }
+        }
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              '⏸️ Giveaway mis en pause',
+              `Le giveaway \`${gw.id}\` (**${gw.prize}**) est en pause. Utilisez \`${matchedPrefix}gw resume ${gw.id}\` pour le reprendre.`
+            ),
+          ],
+        });
+        return;
+      }
+
+      case 'gresume': {
+        const gw = findTargetGiveaway(
+          cfg,
+          message.channelId,
+          args[0],
+          message.reference?.messageId,
+          'paused'
+        );
+        if (!gw || gw.ended || !gw.paused) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Giveaway en pause introuvable',
+                `Indiquez l’ID d’un giveaway en pause : \`${matchedPrefix}gw resume <ID>\`.`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        const remaining = gw.pausedRemainingMs ?? 60_000;
+        gw.paused = false;
+        gw.pausedRemainingMs = undefined;
+        gw.endsAt = Date.now() + remaining;
+        botStorage.saveSoon();
+
+        const ch = await guild.channels.fetch(gw.channelId).catch(() => null);
+        if (ch && ch.isTextBased() && !ch.isDMBased()) {
+          const msg = await ch.messages.fetch(gw.messageId).catch(() => null);
+          if (msg) {
+            const updatedEmbed = buildGiveawayLiveEmbed({
+              id: gw.id,
+              prize: gw.prize,
+              description: gw.description,
+              endsAt: gw.endsAt,
+              winnersCount: gw.winnersCount,
+              participantsCount: gw.participants.length,
+              hostId: gw.hostId,
+              emoji: gw.emoji,
+              theme: gw.cardTheme,
+              ended: false,
+              paused: false,
+            });
+            const joinBtn = new ButtonBuilder()
+              .setCustomId(`gw:join:${gw.id}`)
+              .setLabel(`Participer — ${gw.participants.length}`)
+              .setStyle(ButtonStyle.Primary);
+            try {
+              joinBtn.setEmoji(gw.emoji);
+            } catch {
+              joinBtn.setEmoji('🎉');
+            }
+            await msg
+              .edit({
+                embeds: [updatedEmbed],
+                components: [new ActionRowBuilder<ButtonBuilder>().addComponents(joinBtn)],
+              })
+              .catch(() => {});
+          }
+        }
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              '▶️ Giveaway repris',
+              `Le giveaway \`${gw.id}\` (**${gw.prize}**) est relancé ! Fin : <t:${Math.floor(gw.endsAt / 1000)}:R>.`
+            ),
+          ],
+        });
+        return;
+      }
+
+      case 'gdelete': {
+        const gw = findTargetGiveaway(
+          cfg,
+          message.channelId,
+          args[0],
+          message.reference?.messageId,
+          'any'
+        );
+        if (!gw) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Giveaway introuvable',
+                `Utilisez \`${matchedPrefix}gw list\` pour voir les IDs disponibles.`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        const ch = await guild.channels.fetch(gw.channelId).catch(() => null);
+        if (ch && ch.isTextBased() && !ch.isDMBased()) {
+          const msg = await ch.messages.fetch(gw.messageId).catch(() => null);
+          if (msg) await msg.delete().catch(() => {});
+        }
+        cfg.giveaways = cfg.giveaways.filter((g) => g.id !== gw.id);
+        botStorage.saveSoon();
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              '🗑️ Giveaway supprimé',
+              `Le giveaway \`${gw.id}\` (**${gw.prize}**) a été annulé et supprimé.`
+            ),
+          ],
+        });
         return;
       }
 
@@ -5540,6 +6087,7 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
       const gwId = crypto.randomUUID().slice(0, 8);
       const endsAt = Date.now() + draft.durationMs;
       const embed = buildGiveawayLiveEmbed({
+        id: gwId,
         prize: draft.prize,
         description: draft.description,
         endsAt,
@@ -5595,6 +6143,10 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
         await interaction.reply({content: 'Ce giveaway est déjà terminé.', ephemeral: true});
         return;
       }
+      if (gw.paused) {
+        await interaction.reply({content: '⏸️ Ce giveaway est actuellement en pause.', ephemeral: true});
+        return;
+      }
       const already = gw.participants.includes(interaction.user.id);
       if (already) {
         gw.participants = gw.participants.filter((id) => id !== interaction.user.id);
@@ -5604,6 +6156,7 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
       botStorage.saveSoon();
 
       const updatedEmbed = buildGiveawayLiveEmbed({
+        id: gw.id,
         prize: gw.prize,
         description: gw.description,
         endsAt: gw.endsAt,

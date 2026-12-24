@@ -88,6 +88,9 @@ export interface ActiveGiveaway {
   endsAt: number;
   participants: string[];
   ended: boolean;
+  winnerIds?: string[];
+  paused?: boolean;
+  pausedRemainingMs?: number;
 }
 
 export interface ServerSnapshotChannel {

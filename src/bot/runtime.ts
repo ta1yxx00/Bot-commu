@@ -438,7 +438,7 @@ class BotRuntimeManager {
     for (const [guildId, cfg] of Object.entries(globalDb.guilds)) {
       // Expired Giveaways
       for (const gw of cfg.giveaways) {
-        if (!gw.ended && gw.endsAt <= now) {
+        if (!gw.ended && !gw.paused && gw.endsAt <= now) {
           await finalizeGiveaway(client, guildId, gw.id);
         }
       }

@@ -1115,6 +1115,7 @@ export function buildGiveawayDraftPanel(guild: Guild, draft: GiveawayConfig) {
 }
 
 export function buildGiveawayLiveEmbed(opts: {
+  id?: string;
   prize: string;
   description: string;
   endsAt: number;
@@ -1124,19 +1125,28 @@ export function buildGiveawayLiveEmbed(opts: {
   emoji: string;
   theme: WinnerCardTheme;
   ended: boolean;
+  paused?: boolean;
   winnerIds?: string[];
 }) {
   const themeInfo = CARD_THEMES[opts.theme] || CARD_THEMES.sakura;
   const endTs = Math.floor(opts.endsAt / 1000);
   const statusLine = opts.ended
     ? '🏁 **TIRAGE TERMINÉ !**'
-    : '⚡ **PARTICIPEZ MAINTENANT !**';
+    : opts.paused
+      ? '⏸️ **GIVEAWAY EN PAUSE**'
+      : '⚡ **PARTICIPEZ MAINTENANT !**';
+
+  const timeLine = opts.ended
+    ? `⏱️ **Fin :** Terminé (<t:${endTs}:R>)`
+    : opts.paused
+      ? '⏱️ **Fin :** *En pause*'
+      : `⏱️ **Fin :** <t:${endTs}:R> (<t:${endTs}:t>)`;
 
   const lines = [
     `${opts.emoji} **${opts.prize}**`,
     '',
     statusLine,
-    `⏱️ **Fin :** ${opts.ended ? `Terminé (<t:${endTs}:R>)` : `<t:${endTs}:R> (<t:${endTs}:t>)`}`,
+    timeLine,
     `👥 **Gagnant(s) :** ${opts.winnersCount}`,
     `🎟️ **Participants :** ${opts.participantsCount}`,
     `🎀 **Organisé par :** <@${opts.hostId}>`,
@@ -1156,11 +1166,15 @@ export function buildGiveawayLiveEmbed(opts: {
     lines.push('', `> ${opts.description}`);
   }
 
+  const footerText = opts.id
+    ? `ID : ${opts.id} · Fond carte : ${themeInfo.label}`
+    : `Fond carte : ${themeInfo.label}`;
+
   const embed = new EmbedBuilder()
     .setColor(resolveEmbedColor(themeInfo.accent))
     .setTitle(`${opts.emoji} GIVEAWAY ${opts.emoji}`)
     .setDescription(lines.join('\n'))
-    .setFooter({text: `Fond carte : ${themeInfo.label}`})
+    .setFooter({text: footerText})
     .setTimestamp(opts.endsAt);
 
   return embed;
