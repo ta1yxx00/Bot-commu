@@ -56,7 +56,7 @@ class BotRuntimeManager {
   private currentPresence: BotPresenceState = {
     status: 'online',
     activityKind: 'Watching',
-    activityName: '.help · En ligne 24/7',
+    activityName: '-help · En ligne 24/7',
   };
 
   private logs: GatewayLogEntry[] = [];
@@ -295,7 +295,7 @@ class BotRuntimeManager {
           message.channel && 'name' in message.channel
             ? message.channel.name
             : message.channelId;
-        if (message.content && message.content.startsWith(botStorage.getGuild(message.guild.id).prefix || '.')) {
+        if (message.content && message.content.startsWith(botStorage.getGuild(message.guild.id).prefix || '-')) {
           this.pushLog(
             'event',
             `#${chName}`,

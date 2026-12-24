@@ -4,15 +4,23 @@ import {
   ButtonStyle,
   ChannelSelectMenuBuilder,
   ChannelType,
+  ContainerBuilder,
   EmbedBuilder,
+  MessageFlags,
   RoleSelectMenuBuilder,
+  SectionBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
   StringSelectMenuBuilder,
+  TextDisplayBuilder,
 } from 'discord.js';
-import type {Guild} from 'discord.js';
+import type {Guild, GuildMember} from 'discord.js';
 import {CARD_THEMES} from './cardRenderer.ts';
 import {
   CATEGORY_META,
   UNIFIED_COMMANDS,
+  formatCommandUsage,
+  getCategoryPrefix,
   getCommandsByCategory,
 } from './commandsRegistry.ts';
 import {botStorage} from './storage.ts';
@@ -33,25 +41,47 @@ export function resolveEmbedColor(hex: string): number {
   return 0x5865f2;
 }
 
+function makeSupportAccessoryButton(): ButtonBuilder {
+  const rawUrl = process.env.DISCORD_SUPPORT_URL?.trim();
+  if (rawUrl && /^https:\/\/\S+$/i.test(rawUrl)) {
+    return new ButtonBuilder()
+      .setLabel('Support')
+      .setStyle(ButtonStyle.Link)
+      .setURL(rawUrl);
+  }
+  return new ButtonBuilder()
+    .setCustomId('help:support_info')
+    .setLabel('Support')
+    .setStyle(ButtonStyle.Secondary);
+}
+
 export function buildHelpPanel(opts: {
   guild: Guild;
   cfg: GuildConfig;
   category: CommandCategoryId | 'home';
   page: number;
   searchFilter?: string;
+  userLevel?: number;
 }) {
   const prefix = cfgPrefix(opts.cfg);
-  const color = resolveEmbedColor(opts.cfg.themeColor);
+  const botName = opts.guild.client.user?.username || opts.guild.name;
+  const accessibleCommands =
+    typeof opts.userLevel === 'number'
+      ? UNIFIED_COMMANDS.filter(
+          (c) => (opts.cfg.commandMinPerms[c.name] ?? c.minPerm ?? 0) <= opts.userLevel!
+        ).length
+      : UNIFIED_COMMANDS.length;
   const totalCommands = UNIFIED_COMMANDS.length;
 
   const categoryOptions = (Object.keys(CATEGORY_META) as CommandCategoryId[]).map(
     (catId) => {
       const meta = CATEGORY_META[catId];
+      const catPrefix = getCategoryPrefix(catId, prefix);
       const count = getCommandsByCategory(catId).length;
       return {
-        label: `${meta.label} (${count})`,
+        label: `${meta.label} (${catPrefix})`,
         value: catId,
-        description: meta.description.slice(0, 95),
+        description: `${count} cmd · préfixe ${catPrefix} · ${meta.description}`.slice(0, 95),
         emoji: meta.emoji,
         default: opts.category === catId,
       };
@@ -60,68 +90,85 @@ export function buildHelpPanel(opts: {
 
   const selectMenu = new StringSelectMenuBuilder()
     .setCustomId('help:select_category')
-    .setPlaceholder('Choisir une catégorie de commandes...')
-    .addOptions([
-      {
-        label: 'Accueil du panneau',
-        value: 'home',
-        description: `Vue d’ensemble des ${totalCommands} commandes unifiées`,
-        emoji: '🏠',
-        default: opts.category === 'home',
-      },
-      ...categoryOptions,
-    ]);
+    .setPlaceholder('Choisir une catégorie...')
+    .addOptions(
+      opts.category === 'home' && !opts.searchFilter
+        ? categoryOptions
+        : [
+            {
+              label: 'Accueil',
+              value: 'home',
+              description: `Vue d’ensemble des ${totalCommands} commandes`,
+              emoji: '📖',
+              default: false,
+            },
+            ...categoryOptions,
+          ]
+    );
 
   const rowSelect = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
     selectMenu
   );
 
+  const container = new ContainerBuilder();
+
   if (opts.category === 'home' && !opts.searchFilter) {
-    const embed = new EmbedBuilder()
-      .setColor(color)
-      .setTitle(`✨ Centre d’aide unifié — ${opts.guild.name}`)
-      .setDescription(
-        [
-          `Toutes les commandes du bot sont regroupées **dans ce seul panneau**, en français, sans doublon et avec le préfixe unique \`${prefix}\`.`,
-          '',
-          `> **Préfixe :** \`${prefix}\`  ·  **Commandes :** \`${totalCommands}\`  ·  **Disponibilité :** \`24h/24 · 7j/7\``,
-          `> \`[ ]\` optionnel  ·  \`< >\` requis  ·  Utilisez \`${prefix}config\` pour tout configurer.`,
-        ].join('\n')
-      )
-      .setThumbnail(opts.guild.iconURL({size: 256}) || null);
-
-    for (const catId of Object.keys(CATEGORY_META) as CommandCategoryId[]) {
-      const meta = CATEGORY_META[catId];
-      const cmds = getCommandsByCategory(catId);
-      const preview = cmds
-        .slice(0, 5)
-        .map((c) => `\`${prefix}${c.name}\``)
-        .join(' · ');
-      embed.addFields({
-        name: `${meta.emoji} ${meta.label} (${cmds.length})`,
-        value: `${meta.description}\n${preview}…`,
-        inline: true,
-      });
-    }
-
-    embed.setFooter({
-      text: `${opts.guild.name} · Sélectionnez une catégorie ci-dessous`,
-    });
+    const categoryLines = (Object.keys(CATEGORY_META) as CommandCategoryId[]).map(
+      (catId) => {
+        const meta = CATEGORY_META[catId];
+        const catPrefix = getCategoryPrefix(catId, prefix);
+        const count = getCommandsByCategory(catId).length;
+        return `${meta.emoji} **${meta.label}** · ${count} · \`${catPrefix}\`\n-# ${meta.description}`;
+      }
+    );
 
     const rowButtons = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
         .setCustomId('help:search_modal')
-        .setLabel('Rechercher une commande')
-        .setEmoji('🔎')
+        .setLabel('Chercher une commande')
+        .setEmoji('🔍')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
-        .setCustomId('help:open_config')
-        .setLabel('Ouvrir .config')
-        .setEmoji('⚙️')
+        .setCustomId('help:my_perms')
+        .setLabel('Mes permissions')
+        .setEmoji('🔑')
         .setStyle(ButtonStyle.Secondary)
     );
 
-    return {embeds: [embed], components: [rowSelect, rowButtons]};
+    const footerSection = new SectionBuilder()
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`-# ${botName}`)
+      )
+      .setButtonAccessory(makeSupportAccessoryButton());
+
+    container
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent('# 📖 Aide'),
+        new TextDisplayBuilder().setContent(
+          `${accessibleCommands} commandes pour toi · un préfixe par catégorie (ex. \`${prefix}clear 10\` · \`${prefix}infosupport\`)`
+        )
+      )
+      .addSeparatorComponents(
+        new SeparatorBuilder()
+          .setDivider(true)
+          .setSpacing(SeparatorSpacingSize.Small)
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(categoryLines.join('\n'))
+      )
+      .addSeparatorComponents(
+        new SeparatorBuilder()
+          .setDivider(true)
+          .setSpacing(SeparatorSpacingSize.Small)
+      )
+      .addActionRowComponents(rowSelect)
+      .addActionRowComponents(rowButtons)
+      .addSectionComponents(footerSection);
+
+    return {
+      components: [container],
+      flags: MessageFlags.IsComponentsV2 as const,
+    };
   }
 
   const list = opts.searchFilter
@@ -140,43 +187,29 @@ export function buildHelpPanel(opts: {
   const safePage = Math.max(0, Math.min(opts.page, totalPages - 1));
   const slice = list.slice(safePage * perPage, (safePage + 1) * perPage);
 
+  const activeCatPrefix =
+    opts.category === 'home'
+      ? null
+      : getCategoryPrefix(opts.category, prefix);
+
   const catMeta =
     opts.category === 'home'
       ? {
-          emoji: '🔎',
-          label: `Résultats pour « ${opts.searchFilter} »`,
-          description: `${list.length} commande(s) trouvée(s).`,
+          emoji: '🔍',
+          label: `Recherche : « ${opts.searchFilter} »`,
+          description: `${list.length} commande(s) trouvée(s)`,
         }
       : CATEGORY_META[opts.category];
 
   const lines = slice.map((cmd) => {
-    const usage = cmd.usage.startsWith('.')
-      ? `${prefix}${cmd.usage.slice(1)}`
-      : `${prefix}${cmd.usage}`;
+    const cmdPrefix = getCategoryPrefix(cmd.category, prefix);
+    const usage = formatCommandUsage(cmd, prefix);
     const aliasText =
       opts.cfg.helpAliasEnabled && cmd.aliases && cmd.aliases.length > 0
-        ? ` *(alias : ${cmd.aliases.map((a) => `\`${prefix}${a}\``).join(', ')})*`
+        ? ` · alias : ${cmd.aliases.map((a) => `\`${cmdPrefix}${a}\``).join(', ')}`
         : '';
-    return `\`${usage}\`${aliasText}\n${cmd.description}`;
+    return `\`${usage}\`${aliasText}\n-# ${cmd.description}`;
   });
-
-  const embed = new EmbedBuilder()
-    .setColor(color)
-    .setTitle(`${catMeta.emoji} ${catMeta.label} — Commandes`)
-    .setDescription(
-      [
-        catMeta.description,
-        `Préfixe : \`${prefix}\` · **${list.length} commandes** · page **${safePage + 1}/${totalPages}**`,
-        '`[ ]` optionnel · `< >` requis',
-        '──────────────────────────────────',
-        lines.length > 0
-          ? lines.join('\n\n')
-          : 'Aucune commande ne correspond à cette recherche.',
-      ].join('\n')
-    )
-    .setFooter({
-      text: `${opts.guild.name} · Panneau .help unifié`,
-    });
 
   const catKey = opts.category;
   const searchKey = opts.searchFilter ? encodeURIComponent(opts.searchFilter) : '';
@@ -191,7 +224,7 @@ export function buildHelpPanel(opts: {
     new ButtonBuilder()
       .setCustomId('help:home')
       .setLabel('Accueil')
-      .setEmoji('🏠')
+      .setEmoji('📖')
       .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder()
       .setCustomId(`help:page:${catKey}:${safePage + 1}:${searchKey}`)
@@ -201,16 +234,224 @@ export function buildHelpPanel(opts: {
       .setDisabled(safePage >= totalPages - 1),
     new ButtonBuilder()
       .setCustomId('help:search_modal')
-      .setLabel('Rechercher')
-      .setEmoji('🔎')
+      .setLabel('Chercher')
+      .setEmoji('🔍')
       .setStyle(ButtonStyle.Primary)
   );
 
-  return {embeds: [embed], components: [rowSelect, rowButtons]};
+  const footerSection = new SectionBuilder()
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        activeCatPrefix
+          ? `-# ${botName} · préfixe \`${activeCatPrefix}\` · page ${safePage + 1}/${totalPages}`
+          : `-# ${botName} · multi-préfixes · page ${safePage + 1}/${totalPages}`
+      )
+    )
+    .setButtonAccessory(makeSupportAccessoryButton());
+
+  const subtitle = activeCatPrefix
+    ? `${catMeta.description} · préfixe \`${activeCatPrefix}\` · **${list.length}** commandes · \`[ ]\` optionnel · \`< >\` requis`
+    : `${catMeta.description} · **${list.length}** commandes · \`[ ]\` optionnel · \`< >\` requis`;
+
+  container
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`# ${catMeta.emoji} ${catMeta.label}`),
+      new TextDisplayBuilder().setContent(subtitle)
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        lines.length > 0
+          ? lines.join('\n\n')
+          : 'Aucune commande ne correspond à cette recherche.'
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addActionRowComponents(rowSelect)
+    .addActionRowComponents(rowButtons)
+    .addSectionComponents(footerSection);
+
+  return {
+    components: [container],
+    flags: MessageFlags.IsComponentsV2 as const,
+  };
+}
+
+export function buildMyPermissionsPanel(
+  guild: Guild,
+  member: GuildMember,
+  cfg: GuildConfig,
+  userLevel: number
+) {
+  const prefix = cfgPrefix(cfg);
+  const botName = guild.client.user?.username || guild.name;
+  const accessible = UNIFIED_COMMANDS.filter(
+    (c) => (cfg.commandMinPerms[c.name] ?? c.minPerm ?? 0) <= userLevel
+  ).length;
+  const tierName =
+    userLevel >= 9
+      ? 'Propriétaire du serveur'
+      : userLevel >= 8
+        ? 'Administrateur'
+        : cfg.staffTierNames[String(userLevel)] ||
+          (userLevel === 0 ? 'Membre' : `Niveau ${userLevel}`);
+
+  const container = new ContainerBuilder()
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent('# 🔑 Mes permissions'),
+      new TextDisplayBuilder().setContent(
+        `Serveur : **${guild.name}** · Membre : <@${member.id}>`
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        [
+          `**Niveau interne :** \`${userLevel}/9\` — ${tierName}`,
+          `**Commandes accessibles :** \`${accessible} / ${UNIFIED_COMMANDS.length}\``,
+          `**Préfixe actuel :** \`${prefix}\``,
+          '',
+          `-# Utilisez \`${prefix}perms\` pour gérer les niveaux du staff.`,
+        ].join('\n')
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`-# ${botName}`)
+    );
+
+  return {
+    components: [container],
+    flags: (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) as number,
+  };
+}
+
+export function buildSupportInfoPanel(guild: Guild, cfg: GuildConfig) {
+  const prefix = cfgPrefix(cfg);
+  const configPrefix = getCategoryPrefix('configuration', prefix);
+  const ticketPrefix = getCategoryPrefix('tickets_vocal', prefix);
+  const botName = guild.client.user?.username || guild.name;
+  const container = new ContainerBuilder()
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent('# 💬 Support & Configuration'),
+      new TextDisplayBuilder().setContent(
+        `Besoin d’aide sur **${guild.name}** ?`
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        [
+          `🎫 **Infos tickets :** tapez \`${prefix}infosupport\` pour voir toutes les catégories.`,
+          `🛠️ **Ouvrir un panneau :** tapez \`${ticketPrefix}ticket setup\` ou configurez via \`${configPrefix}config\`.`,
+          `📖 **Aide rapide :** tapez \`${prefix}help <commande>\` pour le détail d’une commande.`,
+        ].join('\n')
+      )
+    )
+    .addSeparatorComponents(
+      new SeparatorBuilder()
+        .setDivider(true)
+        .setSpacing(SeparatorSpacingSize.Small)
+    )
+    .addActionRowComponents(
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder()
+          .setCustomId('help:open_config')
+          .setLabel(`Ouvrir ${configPrefix}config`)
+          .setEmoji('⚙️')
+          .setStyle(ButtonStyle.Primary)
+      )
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`-# ${botName}`)
+    );
+
+  return {
+    components: [container],
+    flags: (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) as number,
+  };
+}
+
+export function buildInfoSupportEmbed(guild: Guild, cfg: GuildConfig): EmbedBuilder {
+  const prefix = cfgPrefix(cfg);
+  const configPrefix = getCategoryPrefix('configuration', prefix);
+  const color = resolveEmbedColor(cfg.themeColor);
+  const botUser = guild.client.user;
+  const botName = botUser?.username || 'Support';
+  const botAvatar = botUser?.displayAvatarURL({size: 128}) || undefined;
+
+  const activeList = Object.values(cfg.activeTickets || {});
+  const totalActive = activeList.length;
+
+  const embed = new EmbedBuilder()
+    .setColor(color)
+    .setAuthor({name: botName, iconURL: botAvatar})
+    .setTitle(`🎫 Informations Support — Catégories de tickets`)
+    .setThumbnail(guild.iconURL({size: 128}) || null)
+    .setDescription(
+      [
+        `Voici toutes les **${TICKET_CATEGORY_ORDER.length} catégories de tickets** configurées sur **${guild.name}**.`,
+        `> **Tickets actuellement ouverts :** \`${totalActive}\``,
+        `> **Configurer les rôles staff :** \`${configPrefix}config tickets\``,
+      ].join('\n')
+    )
+    .setFooter({
+      text: `${botName} • Support & Tickets`,
+      iconURL: botAvatar,
+    })
+    .setTimestamp();
+
+  for (const key of TICKET_CATEGORY_ORDER) {
+    const cat = cfg.ticketCategories[key];
+    if (!cat) continue;
+    const openCount = activeList.filter(
+      (t) => (t.categoryKey || 'autres') === key
+    ).length;
+    const staffRolesText =
+      cat.staffRoleIds.length > 0
+        ? cat.staffRoleIds.map((r) => `<@&${r}>`).join(', ')
+        : '*Aucun rôle staff défini*';
+    const discordCatText = cat.discordCategoryId
+      ? `<#${cat.discordCategoryId}>`
+      : '`Création automatique`';
+
+    embed.addFields({
+      name: `${cat.emoji} ${cat.label}`,
+      value: [
+        cat.description,
+        `• **Catégorie Discord :** ${discordCatText}`,
+        `• **Rôle(s) staff mentionné(s) :** ${staffRolesText}`,
+        `• **Tickets ouverts :** \`${openCount}\``,
+      ].join('\n'),
+      inline: false,
+    });
+  }
+
+  return embed;
 }
 
 function cfgPrefix(cfg: GuildConfig): string {
-  return cfg.prefix || '.';
+  return cfg.prefix || '-';
 }
 
 export type ConfigSection =
@@ -313,7 +554,7 @@ export function buildConfigPanel(
         inline: true,
       },
       {
-        name: 'Alias dans .help',
+        name: `Alias dans ${cfg.prefix}help`,
         value: cfg.helpAliasEnabled ? '✅ Affichés' : '❌ Masqués',
         inline: true,
       }

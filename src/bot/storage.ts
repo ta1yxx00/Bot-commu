@@ -81,12 +81,13 @@ function createDefaultDatabase(): GlobalBotDatabase {
     reminders: [],
     cryptoPrice: 420,
     cryptoHistory: [380, 395, 410, 405, 420],
+    prefixMigratedToDash: true,
   };
 }
 
 export function createDefaultGuildConfig(): GuildConfig {
   return {
-    prefix: '.',
+    prefix: '-',
     language: 'fr',
     themeColor: '#5865F2',
     cardTheme: 'sakura',
@@ -190,6 +191,7 @@ export function createDefaultGuildConfig(): GuildConfig {
     inviteRewards: [],
     suggestionVotes: {},
     activeTickets: {},
+    absences: [],
     tempVoiceChannels: {},
   };
 }
@@ -247,10 +249,20 @@ class BotStorageManager {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       const parsed = JSON.parse(raw) as Partial<GlobalBotDatabase>;
       const base = createDefaultDatabase();
-      return {
+      const loadedGuilds = parsed.guilds ?? {};
+      let needsSave = false;
+      if (!parsed.prefixMigratedToDash) {
+        for (const g of Object.values(loadedGuilds)) {
+          if (!g.prefix || g.prefix === '.') {
+            g.prefix = '-';
+          }
+        }
+        needsSave = true;
+      }
+      const hydrated: GlobalBotDatabase = {
         ...base,
         ...parsed,
-        guilds: parsed.guilds ?? {},
+        guilds: loadedGuilds,
         globalBlacklist: parsed.globalBlacklist ?? {},
         botBlockedUsers: Array.isArray(parsed.botBlockedUsers)
           ? parsed.botBlockedUsers
@@ -260,7 +272,15 @@ class BotStorageManager {
           Array.isArray(parsed.cryptoHistory) && parsed.cryptoHistory.length > 0
             ? parsed.cryptoHistory
             : base.cryptoHistory,
+        prefixMigratedToDash: true,
       };
+      if (needsSave) {
+        this.saveTimer = setTimeout(() => {
+          this.saveTimer = null;
+          this.saveNow();
+        }, 50);
+      }
+      return hydrated;
     } catch {
       return createDefaultDatabase();
     }
@@ -313,6 +333,9 @@ class BotStorageManager {
         ...defaults,
         ...this.db.guilds[guildId],
         ticketCategories: mergedCats,
+        absences: Array.isArray(this.db.guilds[guildId].absences)
+          ? this.db.guilds[guildId].absences
+          : [],
         rpConfig: {
           ...defaults.rpConfig,
           ...(this.db.guilds[guildId].rpConfig || {}),

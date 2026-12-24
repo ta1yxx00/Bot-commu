@@ -9,6 +9,8 @@ import {createServer as createViteServer} from 'vite';
 import {
   CATEGORY_META,
   UNIFIED_COMMANDS,
+  formatCommandUsage,
+  getCategoryPrefix,
   getCommandsByCategory,
 } from './src/bot/commandsRegistry.ts';
 import {botRuntime, registerGracefulShutdown} from './src/bot/runtime.ts';
@@ -370,14 +372,16 @@ async function bootstrap(): Promise<void> {
       label: CATEGORY_META[id].label,
       emoji: CATEGORY_META[id].emoji,
       description: CATEGORY_META[id].description,
+      prefix: getCategoryPrefix(id),
       count: getCommandsByCategory(id).length,
     }));
 
     const commands = UNIFIED_COMMANDS.map((c) => ({
       name: c.name,
-      usage: c.usage,
+      usage: formatCommandUsage(c),
       description: c.description,
       category: c.category,
+      prefix: getCategoryPrefix(c.category),
       aliases: c.aliases || [],
       minPerm: c.minPerm ?? 0,
     }));
@@ -467,7 +471,7 @@ async function bootstrap(): Promise<void> {
     botRuntime.pushLog(
       'info',
       'Configuration',
-      `Paramètres .config mis à jour pour le serveur ${guildId}.`
+      `Paramètres -config mis à jour pour le serveur ${guildId}.`
     );
     res.json(serializeGuildConfig(guildId));
   });

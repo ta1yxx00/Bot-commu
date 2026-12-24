@@ -278,7 +278,7 @@ export function attachSecurityAndAutomationListeners(
       const locked = cfg.lockedNicknames[newMember.id];
       if (locked && newMember.nickname !== locked) {
         try {
-          await newMember.setNickname(locked, 'Pseudo verrouillé (.lockname)');
+          await newMember.setNickname(locked, 'Pseudo verrouillé (-lockname)');
         } catch {
           // ignore
         }

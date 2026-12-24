@@ -6,6 +6,7 @@ import {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
   PermissionsBitField,
   RoleSelectMenuBuilder,
@@ -29,13 +30,23 @@ import {
   renderRankCard,
   renderWinnerCard,
 } from './cardRenderer.ts';
-import {COMMAND_BY_NAME, UNIFIED_COMMANDS} from './commandsRegistry.ts';
+import {
+  CATEGORY_META,
+  COMMAND_BY_NAME,
+  UNIFIED_COMMANDS,
+  formatCommandUsage,
+  getAllActivePrefixes,
+  getCategoryPrefix,
+} from './commandsRegistry.ts';
 import {
   TICKET_CATEGORY_ORDER,
   buildConfigPanel,
   buildGiveawayDraftPanel,
   buildGiveawayLiveEmbed,
   buildHelpPanel,
+  buildInfoSupportEmbed,
+  buildMyPermissionsPanel,
+  buildSupportInfoPanel,
   buildTicketPanel,
   buildTicketWelcomeMessage,
   resolveEmbedColor,
@@ -433,9 +444,12 @@ export async function handleBotMessageCommand(
 
   const guild = message.guild;
   const cfg = botStorage.getGuild(guild.id);
-  const prefix = cfg.prefix || '.';
+  const prefix = cfg.prefix || '-';
+  const allPrefixes = getAllActivePrefixes(prefix);
+  const matchedPrefix =
+    allPrefixes.find((p) => message.content.startsWith(p)) || null;
 
-  // Capture @role mention when waiting from .config -> Tickets
+  // Capture @role mention when waiting from -config -> Tickets
   const pendingKey = `${guild.id}:${message.author.id}`;
   const pending = pendingTicketRoleMention.get(pendingKey);
   if (pending && pending.channelId === message.channelId) {
@@ -492,7 +506,7 @@ export async function handleBotMessageCommand(
         }
         return;
       }
-      if (!message.content.startsWith(prefix)) {
+      if (!matchedPrefix) {
         await message.reply({
           content: '⚠️ Veuillez mentionner au moins un rôle avec `@` (ex: `@Staff`), ou tapez `annuler`.',
         });
@@ -501,8 +515,8 @@ export async function handleBotMessageCommand(
     }
   }
 
-  if (!message.content.startsWith(prefix)) return;
-  const rawBody = message.content.slice(prefix.length).trim();
+  if (!matchedPrefix) return;
+  const rawBody = message.content.slice(matchedPrefix.length).trim();
   if (!rawBody) return;
 
   const args = rawBody.split(/\s+/);
@@ -515,8 +529,8 @@ export async function handleBotMessageCommand(
     args.unshift(...mapped.slice(1));
   }
 
-  // Check custom server text commands
-  if (cfg.customCommands[cmdInput]) {
+  // Check custom server text commands (base prefix only)
+  if (matchedPrefix === prefix && cfg.customCommands[cmdInput]) {
     await message.reply(cfg.customCommands[cmdInput]);
     return;
   }
@@ -538,6 +552,10 @@ export async function handleBotMessageCommand(
 
   const def = COMMAND_BY_NAME.get(cmdInput);
   if (!def) return;
+
+  // Enforce the command's category prefix
+  const expectedPrefix = getCategoryPrefix(def.category, prefix);
+  if (matchedPrefix !== expectedPrefix) return;
 
   const member = message.member;
   if (!member) return;
@@ -563,7 +581,7 @@ export async function handleBotMessageCommand(
     return;
   }
 
-  onLog('event', `${prefix}${def.name}`, `${message.author.username} dans #${'name' in message.channel ? message.channel.name : message.channelId}`);
+  onLog('event', `${matchedPrefix}${def.name}`, `${message.author.username} dans #${'name' in message.channel ? message.channel.name : message.channelId}`);
 
   const sendReply = async (
     payload: Parameters<Message['reply']>[0]
@@ -580,23 +598,127 @@ export async function handleBotMessageCommand(
 
   try {
     switch (def.name) {
+      // ==================== ABSENCES ====================
+      case 'absence': {
+        const durMs = parseDurationMs(args[0]);
+        const reason = args.slice(1).join(' ').trim();
+        if (!durMs || !reason) {
+          await sendReply({
+            embeds: [
+              replyEmbed(
+                cfg,
+                '❌ Usage invalide',
+                `Utilisation : \`${prefix}absence <durée> <raison>\` (ex. \`${prefix}absence 3j Vacances\`).`,
+                0xdc2626
+              ),
+            ],
+          });
+          return;
+        }
+        const now = Date.now();
+        const rec = {
+          id: crypto.randomUUID().slice(0, 6),
+          userId: message.author.id,
+          reason: reason.slice(0, 200),
+          startedAt: now,
+          endsAt: now + durMs,
+          active: true,
+        };
+        cfg.absences.unshift(rec);
+        botStorage.saveSoon();
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              '📅 Absence enregistrée',
+              `• **Membre :** <@${message.author.id}>\n• **ID :** \`${rec.id}\`\n• **Raison :** ${rec.reason}\n• **Retour prévu :** <t:${Math.floor(rec.endsAt / 1000)}:F> (<t:${Math.floor(rec.endsAt / 1000)}:R>)`
+            ),
+          ],
+        });
+        return;
+      }
+
+      case 'absencelist': {
+        const target = await resolveTargetMember(guild, args[0]);
+        const now = Date.now();
+        let changed = false;
+        for (const a of cfg.absences) {
+          if (a.active && a.endsAt <= now) {
+            a.active = false;
+            changed = true;
+          }
+        }
+        if (changed) botStorage.saveSoon();
+        const items = cfg.absences
+          .filter((a) => (!target ? true : a.userId === target.id))
+          .slice(0, 12);
+        const lines = items.map((a) => {
+          const state = a.active ? '🟢 En cours' : '⚪ Terminée';
+          return `\`#${a.id}\` · ${state} · <@${a.userId}> — ${a.reason} (retour <t:${Math.floor(a.endsAt / 1000)}:R>)`;
+        });
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              target ? `📅 Absences de ${target.user.username}` : '📅 Absences du serveur',
+              lines.length > 0 ? lines.join('\n') : 'Aucune absence enregistrée.'
+            ),
+          ],
+        });
+        return;
+      }
+
+      case 'endabsence': {
+        const arg = args[0];
+        const targetId = resolveTargetId(arg);
+        const rec = cfg.absences.find((a) => {
+          if (!a.active) return false;
+          if (!arg) return a.userId === message.author.id;
+          if (a.id.toLowerCase() === arg.toLowerCase()) return true;
+          return targetId ? a.userId === targetId : false;
+        });
+        if (!rec) {
+          await sendReply({
+            embeds: [
+              replyEmbed(cfg, '❌ Aucune absence active', 'Aucune absence correspondante trouvée.', 0xdc2626),
+            ],
+          });
+          return;
+        }
+        rec.active = false;
+        rec.endsAt = Date.now();
+        botStorage.saveSoon();
+        await sendReply({
+          embeds: [
+            replyEmbed(
+              cfg,
+              '✅ Absence terminée',
+              `L’absence \`#${rec.id}\` de <@${rec.userId}> a été clôturée.`
+            ),
+          ],
+        });
+        return;
+      }
+
       // ==================== HELP & CONFIG ====================
       case 'help': {
         const query = args[0]?.toLowerCase();
         if (query) {
           const single = COMMAND_BY_NAME.get(query);
           if (single) {
+            const cmdPrefix = getCategoryPrefix(single.category, prefix);
+            const catMeta = CATEGORY_META[single.category];
             await sendReply({
               embeds: [
                 replyEmbed(
                   cfg,
-                  `📘 Aide — ${prefix}${single.name}`,
+                  `📘 Aide — ${cmdPrefix}${single.name}`,
                   [
                     `**Description :** ${single.description}`,
-                    `**Utilisation :** \`${prefix}${single.usage.slice(1)}\``,
-                    `**Catégorie :** ${single.category}`,
+                    `**Utilisation :** \`${formatCommandUsage(single, prefix)}\``,
+                    `**Catégorie :** ${catMeta.emoji} ${catMeta.label} (\`${cmdPrefix}\`)`,
                     single.aliases?.length
-                      ? `**Alias :** ${single.aliases.map((a) => `\`${prefix}${a}\``).join(', ')}`
+                      ? `**Alias :** ${single.aliases.map((a) => `\`${cmdPrefix}${a}\``).join(', ')}`
                       : '',
                   ]
                     .filter(Boolean)
@@ -612,6 +734,7 @@ export async function handleBotMessageCommand(
             category: 'home',
             page: 0,
             searchFilter: query,
+            userLevel,
           });
           await sendReply(panel);
           return;
@@ -621,8 +744,16 @@ export async function handleBotMessageCommand(
           cfg,
           category: 'home',
           page: 0,
+          userLevel,
         });
         await sendReply(panel);
+        return;
+      }
+
+      case 'infosupport': {
+        await sendReply({
+          embeds: [buildInfoSupportEmbed(guild, cfg)],
+        });
         return;
       }
 
@@ -688,15 +819,17 @@ export async function handleBotMessageCommand(
       }
 
       case 'changelogs': {
+        const configPrefix = getCategoryPrefix('configuration', prefix);
         await sendReply({
           embeds: [
             replyEmbed(
               cfg,
               '📝 Notes de mise à jour',
               [
-                '• **Panneau `.help` unifié :** Toutes les commandes rassemblées sans doublons.',
-                '• **Préfixe unique `.` :** Tous les modules utilisent désormais le préfixe `.`.',
-                '• **Panneau `.config` complet :** Configuration rapide par menus et boutons.',
+                `• **Panneau \`${prefix}help\` unifié :** Interface Components V2 avec 13 catégories.`,
+                `• **Préfixe par catégorie :** Modération, Sanctions & Aide utilisent \`${prefix}\`, chaque autre catégorie a son propre préfixe.`,
+                `• **Commande \`${prefix}infosupport\` :** Embed complet détaillant toutes les catégories de tickets.`,
+                `• **Panneau \`${configPrefix}config\` complet :** Configuration rapide par menus et boutons.`,
                 '• **Giveaways nouvelle génération :** Émoji libre et carte gagnant PNG avec fond au choix.',
                 '• **Sécurité 24/7 :** Anti-raid, anti-nuke, anti-move, snapshot et reconnexion automatique.',
               ].join('\n')
@@ -708,13 +841,14 @@ export async function handleBotMessageCommand(
 
       case 'prefix': {
         const nextPrefix = args[0]?.trim();
+        const configPrefix = getCategoryPrefix('configuration', prefix);
         if (!nextPrefix || nextPrefix.length > 3) {
           await sendReply({
             embeds: [
               replyEmbed(
                 cfg,
-                '⚙️ Préfixe actuel',
-                `Le préfixe actuel est \`${prefix}\`. Utilisation : \`${prefix}prefix <nouveau>\` (3 car. max).`
+                '⚙️ Préfixe principal actuel',
+                `Le préfixe principal (Modération, Sanctions & Aide) est \`${prefix}\`. Utilisation : \`${configPrefix}prefix <nouveau>\` (3 car. max).`
               ),
             ],
           });
@@ -727,7 +861,7 @@ export async function handleBotMessageCommand(
             replyEmbed(
               cfg,
               '✅ Préfixe mis à jour',
-              `Le nouveau préfixe du serveur est désormais \`${nextPrefix}\`.`
+              `Le préfixe principal (Modération, Sanctions & Aide) est désormais \`${nextPrefix}\`.`
             ),
           ],
         });
@@ -871,7 +1005,7 @@ export async function handleBotMessageCommand(
           embeds: [
             replyEmbed(
               cfg,
-              '📘 Alias dans .help',
+              `📘 Alias dans ${prefix}help`,
               `Affichage des alias : **${cfg.helpAliasEnabled ? 'Activé' : 'Désactivé'}**.`
             ),
           ],
@@ -889,7 +1023,7 @@ export async function handleBotMessageCommand(
           embeds: [
             replyEmbed(
               cfg,
-              '📘 Mode de navigation .help',
+              `📘 Mode de navigation ${prefix}help`,
               `Mode actif : \`${cfg.helpType}\` (\`button\` | \`select\` | \`hybrid\`).`
             ),
           ],
@@ -4258,7 +4392,7 @@ export async function handleBotMessageCommand(
             replyEmbed(
               cfg,
               '💼 Métiers disponibles',
-              `Métier actuel : **${eco.job || 'Aucun'}**\n\n• \`Policier\` (\`.arrest\`)\n• \`Braqueur\` (\`.braquage\`)\n• \`Hacker\` (\`.hack\`)\n• \`Tueur\` (\`.kill\`)\n• \`Mineur\` (\`.mine\` & \`.wagon\`)\n\nChoisir : \`${prefix}job <métier>\``
+              `Métier actuel : **${eco.job || 'Aucun'}**\n\n• \`Policier\` (\`${prefix}arrest\`)\n• \`Braqueur\` (\`${prefix}braquage\`)\n• \`Hacker\` (\`${prefix}hack\`)\n• \`Tueur\` (\`${prefix}kill\`)\n• \`Mineur\` (\`${prefix}mine\` & \`${prefix}wagon\`)\n\nChoisir : \`${prefix}job <métier>\``
             ),
           ],
         });
@@ -4929,16 +5063,44 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
   const cfg = botStorage.getGuild(guild.id);
 
   try {
-    // 1. .help interactions
+    // 1. -help interactions (Components V2)
+    const getInteractionLevel = async (): Promise<number> => {
+      const member = await guild.members.fetch(interaction.user.id).catch(() => null);
+      return member ? getMemberPermLevel(guild, member, cfg) : 0;
+    };
+
     if (interaction.isStringSelectMenu() && interaction.customId === 'help:select_category') {
       const val = interaction.values[0] as CommandCategoryId | 'home';
-      const panel = buildHelpPanel({guild, cfg, category: val, page: 0});
+      const userLevel = await getInteractionLevel();
+      const panel = buildHelpPanel({guild, cfg, category: val, page: 0, userLevel});
       await interaction.update(panel);
       return;
     }
 
     if (interaction.isButton() && interaction.customId === 'help:home') {
-      await interaction.update(buildHelpPanel({guild, cfg, category: 'home', page: 0}));
+      const userLevel = await getInteractionLevel();
+      await interaction.update(buildHelpPanel({guild, cfg, category: 'home', page: 0, userLevel}));
+      return;
+    }
+
+    if (interaction.isButton() && interaction.customId === 'help:my_perms') {
+      const member = await guild.members.fetch(interaction.user.id).catch(() => null);
+      if (!member) return;
+      const lvl = getMemberPermLevel(guild, member, cfg);
+      const panel = buildMyPermissionsPanel(guild, member, cfg, lvl);
+      await interaction.reply({
+        components: panel.components,
+        flags: panel.flags,
+      });
+      return;
+    }
+
+    if (interaction.isButton() && interaction.customId === 'help:support_info') {
+      const panel = buildSupportInfoPanel(guild, cfg);
+      await interaction.reply({
+        components: panel.components,
+        flags: panel.flags,
+      });
       return;
     }
 
@@ -4952,7 +5114,8 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
       const cat = (parts[2] || 'home') as CommandCategoryId | 'home';
       const page = Number.parseInt(parts[3] || '0', 10) || 0;
       const search = parts[4] ? decodeURIComponent(parts[4]) : undefined;
-      await interaction.update(buildHelpPanel({guild, cfg, category: cat, page, searchFilter: search}));
+      const userLevel = await getInteractionLevel();
+      await interaction.update(buildHelpPanel({guild, cfg, category: cat, page, searchFilter: search, userLevel}));
       return;
     }
 
@@ -4976,8 +5139,12 @@ export async function handleBotInteraction(interaction: Interaction): Promise<vo
 
     if (interaction.isModalSubmit() && interaction.customId === 'help:modal_search_submit') {
       const q = interaction.fields.getTextInputValue('query').trim();
-      const panel = buildHelpPanel({guild, cfg, category: 'home', page: 0, searchFilter: q});
-      await interaction.reply({...panel, ephemeral: true});
+      const userLevel = await getInteractionLevel();
+      const panel = buildHelpPanel({guild, cfg, category: 'home', page: 0, searchFilter: q, userLevel});
+      await interaction.reply({
+        components: panel.components,
+        flags: (MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral) as number,
+      });
       return;
     }
 

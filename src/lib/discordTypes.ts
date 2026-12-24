@@ -125,6 +125,7 @@ export interface UnifiedCommandCategoryItem {
   label: string;
   emoji: string;
   description: string;
+  prefix: string;
   count: number;
 }
 
@@ -133,6 +134,7 @@ export interface UnifiedCommandItem {
   usage: string;
   description: string;
   category: string;
+  prefix: string;
   aliases: string[];
   minPerm: number;
 }

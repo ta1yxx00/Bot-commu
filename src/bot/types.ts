@@ -1,12 +1,17 @@
 export type CommandCategoryId =
+  | 'absences'
+  | 'sanctions'
   | 'moderation'
   | 'security'
-  | 'gestion'
-  | 'roles_utils'
+  | 'roles'
+  | 'configuration'
+  | 'utilitaires'
   | 'stats_ranks'
   | 'tickets_vocal'
   | 'economie'
-  | 'jeux_equipes';
+  | 'entreprise_illegal'
+  | 'jeux_equipes'
+  | 'aide';
 
 export interface CommandDefinition {
   name: string;
@@ -302,7 +307,17 @@ export interface GuildConfig {
       createdAt: number;
     }
   >;
+  absences: AbsenceRecord[];
   tempVoiceChannels: Record<string, {ownerId: string; locked: boolean}>;
+}
+
+export interface AbsenceRecord {
+  id: string;
+  userId: string;
+  reason: string;
+  startedAt: number;
+  endsAt: number;
+  active: boolean;
 }
 
 export interface GlobalBotDatabase {
@@ -312,4 +327,5 @@ export interface GlobalBotDatabase {
   reminders: ReminderEntry[];
   cryptoPrice: number;
   cryptoHistory: number[];
+  prefixMigratedToDash?: boolean;
 }

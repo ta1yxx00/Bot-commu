@@ -42,8 +42,8 @@ const NAV_ITEMS: Array<{
 }> = [
   {id: 'overview', label: 'Vue d’ensemble', icon: Activity},
   {id: 'guilds', label: 'Serveurs & Salons', icon: Server},
-  {id: 'commands', label: 'Commandes (.help)', icon: Slash},
-  {id: 'config', label: 'Configuration (.config)', icon: Sliders},
+  {id: 'commands', label: 'Commandes (-help)', icon: Slash},
+  {id: 'config', label: 'Configuration (-config)', icon: Sliders},
   {id: 'logs', label: 'Journal Gateway', icon: Terminal},
 ];
 
@@ -102,7 +102,7 @@ export default function App() {
   const [presenceStatus, setPresenceStatus] = useState<PresenceStatus>('online');
   const [activityKind, setActivityKind] =
     useState<PresenceActivityKind>('Watching');
-  const [activityName, setActivityName] = useState('.help · En ligne 24/7');
+  const [activityName, setActivityName] = useState('-help · En ligne 24/7');
   const [presenceInitialized, setPresenceInitialized] = useState(false);
   const [savingPresence, setSavingPresence] = useState(false);
   const [presenceNotice, setPresenceNotice] = useState<string | null>(null);
@@ -436,7 +436,7 @@ export default function App() {
             BotDesk
           </span>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Bot Discord français · Préfixe .
+            Bot Discord français · Préfixe -
           </p>
         </div>
 
@@ -641,7 +641,7 @@ export default function App() {
               <p className="text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
                 Les intents privilégiés sont désactivés dans votre portail Discord. Activez{' '}
                 <strong>Message Content Intent</strong> et <strong>Server Members Intent</strong> (Discord Developer Portal &rarr; Bot) puis cliquez sur <strong>Reconnecter</strong> pour activer les commandes{' '}
-                <code className="font-mono">.help</code>, <code className="font-mono">.config</code> et la sécurité anti-raid.
+                <code className="font-mono">-help</code>, <code className="font-mono">-config</code> et la sécurité anti-raid.
               </p>
             </section>
           )}
@@ -681,13 +681,13 @@ export default function App() {
 
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                   <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                    Commandes unifiées (.help)
+                    Commandes unifiées (-help)
                   </p>
                   <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                     {overview?.unifiedCommandsCount ?? catalog?.commands.length ?? '—'}
                   </p>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Préfixe unique <code className="font-mono">.</code> · Sans doublons
+                    Préfixe unique <code className="font-mono">-</code> · Sans doublons
                   </p>
                 </div>
 
@@ -782,7 +782,7 @@ export default function App() {
                         disabled={activityKind === 'None'}
                         value={activityName}
                         onChange={(e) => setActivityName(e.target.value)}
-                        placeholder="Ex. : .help · En ligne 24/7"
+                        placeholder="Ex. : -help · En ligne 24/7"
                         className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                       />
                     </div>
@@ -838,15 +838,15 @@ export default function App() {
 
                   <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Commandes Discord : <code className="font-mono">.help</code> et{' '}
-                      <code className="font-mono">.config</code>
+                      Commandes Discord : <code className="font-mono">-help</code> et{' '}
+                      <code className="font-mono">-config</code>
                     </p>
                     <button
                       type="button"
                       onClick={() => setActiveSection('config')}
                       className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition-colors whitespace-nowrap"
                     >
-                      Ouvrir .config
+                      Ouvrir -config
                     </button>
                   </div>
                 </div>
@@ -872,11 +872,11 @@ export default function App() {
                 <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      Panneau unifié <code className="font-mono">.help</code> — Toutes les commandes
+                      Panneau unifié <code className="font-mono">-help</code> — Toutes les commandes
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                      {catalog?.commands.length ?? 0} commandes dédoublonnées · Préfixe unique{' '}
-                      <code className="font-mono">.</code> · Français
+                      {catalog?.commands.length ?? 0} commandes dédoublonnées · Préfixe par catégorie (
+                      <code className="font-mono">-</code> pour Modération, Sanctions &amp; Aide) · Français
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
@@ -886,7 +886,7 @@ export default function App() {
                         type="text"
                         value={commandSearch}
                         onChange={(e) => setCommandSearch(e.target.value)}
-                        placeholder="Rechercher (.ban, .giveaway...)"
+                        placeholder="Rechercher (-ban, -infosupport...)"
                         className="pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                       />
                     </div>
@@ -929,7 +929,8 @@ export default function App() {
                             : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        {cat.emoji} {cat.label} ({cat.count})
+                        {cat.emoji} {cat.label} ({cat.count}){' '}
+                        <code className="font-mono opacity-80">{cat.prefix}</code>
                       </button>
                     ))}
                   </div>
@@ -962,7 +963,7 @@ export default function App() {
                               {cmd.description}
                               {cmd.aliases.length > 0 && (
                                 <span className="ml-2 text-xs text-slate-500 dark:text-slate-400">
-                                  · Alias : {cmd.aliases.map((a) => `.${a}`).join(', ')}
+                                  · Alias : {cmd.aliases.map((a) => `${cmd.prefix}${a}`).join(', ')}
                                 </span>
                               )}
                             </td>
@@ -1016,11 +1017,11 @@ export default function App() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div>
                   <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    Configuration du serveur (<code className="font-mono">.config</code>)
+                    Configuration du serveur (<code className="font-mono">-config</code>)
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     Modifiez les mêmes paramètres que la commande Discord{' '}
-                    <code className="font-mono">.config</code> directement depuis cette console.
+                    <code className="font-mono">-config</code> directement depuis cette console.
                   </p>
                 </div>
 
@@ -1174,7 +1175,7 @@ export default function App() {
                       disabled={savingConfig}
                       className="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white transition-colors"
                     >
-                      {savingConfig ? 'Enregistrement...' : 'Sauvegarder .config'}
+                      {savingConfig ? 'Enregistrement...' : 'Sauvegarder -config'}
                     </button>
                   </div>
                 </form>
