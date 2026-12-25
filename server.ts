@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import dotenv from 'dotenv';
 import express from 'express';
 import type {NextFunction, Request, Response} from 'express';
@@ -669,6 +670,67 @@ async function bootstrap(): Promise<void> {
     res.json({logs: botRuntime.getLogs()});
   });
 
+  app.get('/api/bot/export', requireAuth, (_req: Request, res: Response) => {
+    try {
+      const rootDir = process.cwd();
+      const entries: Array<{name: string; data: Buffer}> = [];
+
+      const botDir = path.resolve(rootDir, 'src', 'bot');
+      if (fs.existsSync(botDir)) {
+        for (const file of fs.readdirSync(botDir).sort()) {
+          if (!file.endsWith('.ts')) continue;
+          const full = path.resolve(botDir, file);
+          if (fs.statSync(full).isFile()) {
+            entries.push({name: `src/bot/${file}`, data: fs.readFileSync(full)});
+          }
+        }
+      }
+
+      const allowListedFiles = [
+        'src/lib/discordTypes.ts',
+        'server.ts',
+        'package.json',
+        'tsconfig.json',
+        '.env.example',
+      ];
+      for (const rel of allowListedFiles) {
+        const full = path.resolve(rootDir, rel);
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          entries.push({name: rel, data: fs.readFileSync(full)});
+        }
+      }
+
+      const readme = [
+        '=== Export du Bot Discord ===',
+        '',
+        'Ce fichier ZIP contient uniquement le code source du bot (aucun token ni mot de passe n’est inclus).',
+        '',
+        'Installation :',
+        '1. npm install',
+        '2. Copiez .env.example en .env et renseignez votre DISCORD_BOT_TOKEN et ADMIN_PASSCODE.',
+        '3. npm run dev (ou npm run build && npm start)',
+        '',
+        'Commandes principales :',
+        '- -help : Panel Components V2 (13 catégories, préfixe par catégorie)',
+        '- -infosupport : Infos de toutes les catégories de tickets',
+        '- -sanctions @membre|ID : Sanctions en cours et historique filtrable',
+        '- +config : Configuration complète (préfixe, compteur vocal 1 min, autorole, tickets, casino react-rôle)',
+        '- ;gw start / ;gw end / ;gw reroll / ;gw list / ;gw pause / ;gw resume / ;gw delete',
+        '',
+      ].join('\n');
+      entries.push({name: 'LISEZMOI.txt', data: Buffer.from(readme, 'utf8')});
+
+      const zipBuf = buildZipArchive(entries);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="bot-discord-code.zip"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', String(zipBuf.length));
+      res.end(zipBuf);
+    } catch (err) {
+      res.status(500).json({error: botRuntime.sanitizeDiscordError(err)});
+    }
+  });
+
   // Catch-all for unknown /api routes
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({error: 'Route API introuvable.'});
@@ -698,5 +760,85 @@ async function bootstrap(): Promise<void> {
 process.on('unhandledRejection', (reason) => {
   botRuntime.pushLog('error', 'Système', botRuntime.sanitizeDiscordError(reason));
 });
+
+const CRC32_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let j = 0; j < 8; j++) {
+    c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  }
+  CRC32_TABLE[i] = c >>> 0;
+}
+
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildZipArchive(entries: Array<{name: string; data: Buffer}>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name.replace(/\\/g, '/'), 'utf8');
+    const raw = entry.data;
+    const compressed = zlib.deflateRawSync(raw);
+    const checksum = crc32(raw);
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0); // signature
+    localHeader.writeUInt16LE(20, 4); // version needed
+    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 flag
+    localHeader.writeUInt16LE(8, 8); // deflate
+    localHeader.writeUInt16LE(0, 10); // mod time
+    localHeader.writeUInt16LE(0, 12); // mod date
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(raw.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28); // extra length
+
+    localParts.push(localHeader, nameBuf, compressed);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0); // signature
+    centralHeader.writeUInt16LE(20, 4); // version made by
+    centralHeader.writeUInt16LE(20, 6); // version needed
+    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 flag
+    centralHeader.writeUInt16LE(8, 10); // deflate
+    centralHeader.writeUInt16LE(0, 12); // mod time
+    centralHeader.writeUInt16LE(0, 14); // mod date
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(raw.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30); // extra length
+    centralHeader.writeUInt16LE(0, 32); // comment length
+    centralHeader.writeUInt16LE(0, 34); // disk start
+    centralHeader.writeUInt16LE(0, 36); // internal attrs
+    centralHeader.writeUInt32LE(0, 38); // external attrs
+    centralHeader.writeUInt32LE(offset, 42); // local header offset
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + compressed.length;
+  }
+
+  const centralDirSize = centralParts.reduce((acc, b) => acc + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); // signature
+  eocd.writeUInt16LE(0, 4); // disk number
+  eocd.writeUInt16LE(0, 6); // central dir disk
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDirSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20); // comment length
+
+  return Buffer.concat([...localParts, ...centralParts, eocd]);
+}
 
 void bootstrap();

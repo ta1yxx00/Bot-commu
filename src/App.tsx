@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Download,
   LogOut,
   Menu,
   Moon,
@@ -97,6 +98,7 @@ export default function App() {
   const [loadingGuilds, setLoadingGuilds] = useState(false);
   const [loadingCommands, setLoadingCommands] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
+  const [exportingCode, setExportingCode] = useState(false);
 
   // Presence form state
   const [presenceStatus, setPresenceStatus] = useState<PresenceStatus>('online');
@@ -271,6 +273,36 @@ export default function App() {
       }
     } finally {
       setReconnecting(false);
+    }
+  }
+
+  async function handleExportBotCode() {
+    if (!sessionToken) return;
+    setExportingCode(true);
+    try {
+      const res = await fetch('/api/bot/export', {
+        headers: {Authorization: `Bearer ${sessionToken}`},
+      });
+      if (res.status === 401) {
+        handleUnauthorized();
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Échec de l’export ZIP.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'bot-discord-code.zip';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      // handled silently in header action
+    } finally {
+      setExportingCode(false);
     }
   }
 
@@ -542,6 +574,16 @@ export default function App() {
               className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleExportBotCode()}
+              disabled={exportingCode}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{exportingCode ? 'Export...' : 'Exporter (.zip)'}</span>
             </button>
 
             <button
